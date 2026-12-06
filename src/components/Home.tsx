@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { AlarmClock, Archive, CheckCircle2, Inbox, Rocket, Search, Send, Sparkles, UserRound } from "lucide-react";
 import { STAGES, TERMINAL_STAGES } from "@/lib/stages";
 import { AddJobModal } from "./AddJobModal";
+import { ApplyStats } from "./ApplyStats";
 import { Drawer } from "./Drawer";
 import { JobTable } from "./JobTable";
 import { Shell } from "./Shell";
@@ -108,6 +109,8 @@ export function Home({ initial, unmatched, slackThread }: { initial: JobRow[]; u
           </button>
         ))}
       </section>
+
+      <ApplyStats jobs={live} />
 
       {(due.length > 0 || toContact.length > 0 || unmatchedCount > 0) && (
         <section className="mb-5 rounded-2xl bg-gradient-to-r from-amber-50 to-rose-50 ring-1 ring-amber-200/70 p-4" data-testid="attention">

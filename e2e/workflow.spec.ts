@@ -102,3 +102,12 @@ test("W7 inbox is a full page with three sections and Gmail links", async ({ pag
   expect(gmailLink("1883819641861999800","me@example.com")).toBe("https://mail.google.com/mail/?authuser=me%40example.com#all/" + BigInt("1883819641861999800").toString(16));
   expect(gmailLink("not-an-id")).toBeNull();
 });
+
+test("W8 Home shows application stats (today, week, total, platforms)", async ({ page }) => {
+  await login(page);
+  const box=page.getByTestId("apply-stats");
+  await expect(box).toBeVisible();
+  for (const k of ["applied-today","applied-7days","applied-total"]) await expect(box.getByTestId(k)).toBeVisible();
+  await expect(box.getByTestId("applied-by-platform")).toBeVisible();
+  await page.screenshot({ path: "test-results/home-stats.png", fullPage: false });
+});
