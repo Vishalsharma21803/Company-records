@@ -15,6 +15,7 @@ if reset:
 c.execute((ROOT / "db/schema.sql").read_text().replace("create extension if not exists pgcrypto;", ""))
 c.execute((ROOT / "db/migrations/008_server_only_access.sql").read_text())
 c.execute((ROOT / "db/migrations/010_discovery_v4.sql").read_text())
+c.execute((ROOT / "db/migrations/011_outreach_messages.sql").read_text())
 CSV = sorted(HOME.glob("slack-files/*vishal_job_matches_2026-12-05_v2.csv"))[-1]
 mi = sqlite3.connect(HOME / "linkedin_market_intel/data/03_aligned/market_intel.db")
 jd = dict(mi.execute("select job_posting_id, description from jobs").fetchall())
@@ -82,6 +83,11 @@ if schema != "public" and (schema == "test" or "--fixtures" in sys.argv):
     c.execute("""insert into referrals(job_id,kind,name,title,linkedin_url,email,email_status,evidence,subject,message) values (%s,'recruiter','Riya Recruiter',
         'Talent Acquisition, Postman India','https://www.linkedin.com/in/riya-recruiter','riya.recruiter@postman.example','verified','Named recruiter on the job post',
         'Application: Software Engineer','Hi Riya, I applied for the Software Engineer role today. I build React and Node apps at Sifars. Resume attached.')""", (pm,))
+    c.execute("""update referrals set linkedin_message='Hi Riya, I just applied for the Software Engineer role at Postman and saw you hire for the team. I build React and Node.js apps at Sifars. Happy to share my resume.',
+        connect_note='Hi Riya, I just applied for the Software Engineer role at Postman. I build React and Node.js apps at Sifars and would love to connect.', hook='Talent Acquisition at Postman India'
+        where name='Riya Recruiter'""")
+    c.execute("""update jobs set outreach_status='{"checked_at":"2026-12-13T10:00:00Z","hiring":"found","hiring_note":"Recruiter confirmed current on LinkedIn","referrals":0,"referral_note":"No current engineers found on LinkedIn"}'
+        where id=%s""", (pm,))
     c.execute("update referrals set is_alumni=true, tenure_months=14 where name='Test Person'")
     c.execute("""insert into scrape_runs(run_id,started_at,finished_at,verified_fits,expanded,stats,sources,errors) values
         ('20261212-090000', now() - interval '5 hours', now() - interval '4 hours', 17, true, '{"found": 640, "unique": 512}',
