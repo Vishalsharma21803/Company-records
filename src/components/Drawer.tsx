@@ -363,6 +363,7 @@ function ContactCard({ job, r, onPatchReferral }: { job: JobRow; r: Contact; onP
         {emailBody && (
           <MessageBlock label="Email" meta={<span><span className="font-semibold">Subject:</span> {subject}</span>} text={emailBody} testid="contact-message">
             <Button size="sm" variant={li ? "secondary" : "primary"} data-testid="copy-message" onClick={() => copy(`Subject: ${subject}\n\n${emailBody}`, "Draft copied")}><Copy className="size-3.5" />Copy email</Button>
+            {r.status === "to_contact" && <a href="/outreach" data-testid="send-from-outreach" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-700 ring-1 ring-indigo-200 bg-white hover:bg-indigo-50"><Mail className="size-3.5" />Send from Outreach</a>}
             {mailto && <a href={mailto} data-testid="mailto" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium ring-1 ring-slate-200 bg-white hover:bg-slate-50"><Mail className="size-3.5" />Open in mail app</a>}
           </MessageBlock>
         )}

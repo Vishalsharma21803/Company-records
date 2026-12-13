@@ -1,0 +1,143 @@
+import { test, expect } from "@playwright/test";
+import postgres from "postgres";
+import { login } from "./helpers";
+
+const schema = process.env.E2E_DB_SCHEMA || "test";
+const db = () => postgres(process.env.DATABASE_URL!, { max: 1, prepare: false, connection: { search_path: `${schema},pg_catalog` } });
+const item = (page: import("@playwright/test").Page, name: string) => page.getByTestId("outreach-item").filter({ hasText: name });
+
+test("P1 Outreach page: queue across jobs, test-mode badge, one referral per company", async ({ page }) => {
+  await login(page);
+  await page.getByRole("link", { name: "Outreach" }).first().click();
+  await expect(page.getByTestId("outreach-mode")).toContainText("test mode");
+  await expect(page.getByTestId("outreach-counter")).toContainText("emails today 0/40");
+  await expect(item(page, "Ben Verified")).toHaveAttribute("data-state", "to_send");
+  await expect(item(page, "Asha Catchall")).toBeVisible();
+  // the LPU alumni referral is released first; the other waits
+  await expect(item(page, "Ref One")).toHaveAttribute("data-state", "to_send");
+  await expect(item(page, "Ref Two")).toHaveCount(0);
+  await page.getByTestId("tab-queued").click();
+  await expect(item(page, "Ref Two").getByTestId("queued-note")).toContainText("After Ref One");
+});
+
+test("P2 Send email asks first, attaches the job's PDF, records in capture mode and moves the contact to Waiting", async ({ page }) => {
+  await login(page); await page.goto("/outreach");
+  await item(page, "Ben Verified").getByTestId("send-email").click();
+  const dlg = page.getByTestId("send-dialog");
+  await expect(dlg.getByTestId("send-mode")).toContainText("not sent");
+  await expect(dlg.getByTestId("send-attachment")).toContainText("vishal_sharma_vaiticka.pdf");
+  await expect(dlg.getByTestId("send-count")).toContainText("0/40");
+  await dlg.getByLabel("Message").fill("Hi Ben, I applied for the React Developer role. Thanks!");
+  await dlg.getByTestId("send-now").click();
+  await expect(page.getByRole("status").filter({ hasText: "Test mode: email recorded, not sent" })).toBeVisible();
+  await expect(page.getByTestId("outreach-counter")).toContainText("emails today 1/40");
+  const sql = db();
+  try {
+    const [e] = await sql`select e.mode, e.status, e.attachment_filename, e.body, r.status as rstatus, r.followup_at from outreach_emails e join referrals r on r.id = e.referral_id where r.name = 'Ben Verified'`;
+    expect(e.mode).toBe("capture"); expect(e.status).toBe("sent"); expect(e.attachment_filename).toBe("vishal_sharma_vaiticka.pdf");
+    expect(e.body).toContain("Hi Ben, I applied"); expect(e.rstatus).toBe("sent"); expect(e.followup_at).not.toBeNull();
+  } finally { await sql.end(); }
+  // one email per job: the other hiring contact on the same job can't be emailed
+  await expect(item(page, "Asha Catchall").getByTestId("job-emailed")).toContainText("Already emailed Ben Verified");
+  await expect(item(page, "Asha Catchall").getByTestId("send-email")).toHaveCount(0);
+  await page.getByTestId("tab-waiting").click();
+  await expect(item(page, "Ben Verified")).toBeVisible();
+});
+
+test("P3 server refuses unconfirmed, risky, duplicate and referral sends", async ({ page }) => {
+  await login(page);
+  const sql = db();
+  try {
+    const ids = Object.fromEntries((await sql`select name, id from referrals where name in ('Asha Catchall','Ben Verified','Ref One')`).map((r) => [r.name, r.id]));
+    // self-contained: Ben's first email exists whether or not P2 ran first
+    await sql`insert into outreach_emails(referral_id, job_id, kind, mode, status, to_addr, subject, body, sent_at)
+      select id, job_id, 'first', 'capture', 'sent', email, 's', 'b', now() from referrals where name = 'Ben Verified'
+      on conflict (referral_id, kind) where status in ('sending','sent') do nothing`;
+    const post = (data: object) => page.request.post("/api/outreach/send", { data });
+    const base = { kind: "first", subject: "Hello", body: "Hi" };
+    expect((await post({ ...base, referral_id: ids["Ben Verified"] })).status()).toBe(400);                      // no confirm
+    const risky = await post({ ...base, referral_id: ids["Asha Catchall"], confirm: true });
+    expect(risky.status()).toBe(409); expect((await risky.json()).code).toBe("risky_confirm_required");
+    const job = await post({ ...base, referral_id: ids["Asha Catchall"], confirm: true, confirm_risky: true });
+    expect((await job.json()).code).toBe("job_already_emailed");
+    expect((await post({ ...base, referral_id: ids["Ben Verified"], confirm: true })).status()).toBe(409);       // second click / retry
+    expect((await (await post({ ...base, referral_id: ids["Ref One"], confirm: true })).json()).code).toBe("referral");
+    const [{ n }] = await sql`select count(*)::int as n from outreach_emails where mode = 'live'`;
+    expect(n).toBe(0);                                                                                           // nothing ever went live
+  } finally { await sql.end(); }
+});
+
+test("P4 follow-up due: send once, never twice", async ({ page }) => {
+  await login(page); await page.goto("/outreach");
+  await page.getByTestId("tab-followup").click();
+  await item(page, "Cara Followup").getByTestId("send-followup").click();
+  const dlg = page.getByTestId("send-dialog");
+  await expect(dlg.getByLabel("Subject")).toHaveValue(/^Re: /);
+  await expect(dlg.getByLabel("Message")).toHaveValue(/follow up on my application/);
+  await dlg.getByTestId("send-now").click();
+  await expect(page.getByRole("status").filter({ hasText: "Test mode" })).toBeVisible();
+  await expect(item(page, "Cara Followup")).toHaveCount(0);
+  const sql = db();
+  try {
+    const [{ id }] = await sql`select id from referrals where name = 'Cara Followup'`;
+    const again = await page.request.post("/api/outreach/send", { data: { referral_id: id, kind: "followup", subject: "Re: x", body: "y", confirm: true } });
+    expect(again.status()).toBe(409);
+  } finally { await sql.end(); }
+});
+
+test("P5 Mark sent on a referral keeps the next referral at that company waiting", async ({ page }) => {
+  await login(page); await page.goto("/outreach");
+  await item(page, "Ref One").getByTestId("mark-sent").click();
+  await expect(page.getByRole("status").filter({ hasText: "Marked sent to Ref One" })).toBeVisible();
+  await page.getByTestId("tab-queued").click();
+  await expect(item(page, "Ref Two").getByTestId("queued-note")).toContainText(/After Ref One \(follow-up due/);
+  await page.getByTestId("tab-waiting").click();
+  await expect(item(page, "Ref One")).toBeVisible();
+});
+
+test("P6 daily limit of 40 is enforced by the server", async ({ page }) => {
+  await login(page);
+  const sql = db();
+  try {
+    const [{ job_id }] = await sql`select job_id from referrals where name = 'Asha Catchall'`;
+    const made = await sql`insert into referrals(job_id, kind, name, email, email_status) select ${job_id}, 'recruiter', 'Cap ' || g, 'cap' || g || '@x.example', 'verified' from generate_series(1, 39) g returning id`;
+    for (const r of made) await sql`insert into outreach_emails(referral_id, job_id, kind, mode, status, to_addr, subject, body, sent_at) values (${r.id}, null, 'first', 'capture', 'sent', 'x@x.example', 's', 'b', now())`;
+    await page.goto("/outreach");
+    await expect(page.getByTestId("outreach-counter")).toContainText(/emails today 4\d\/40|emails today 40\/40/);
+    const [{ id: fresh }] = await sql`insert into referrals(job_id, kind, name, email, email_status) values ((select j.id from jobs j join companies c on c.id = j.company_id where c.name ilike 'Rohde%' limit 1), 'recruiter', 'Over Cap', 'over@x.example', 'verified') returning id`;
+    const capped = await page.request.post("/api/outreach/send", { data: { referral_id: fresh, kind: "first", subject: "s", body: "b", confirm: true } });
+    expect(capped.status()).toBe(429);
+    await sql`delete from outreach_emails where referral_id in (select id from referrals where name like 'Cap %')`;
+    await sql`delete from referrals where name like 'Cap %' or name = 'Over Cap'`;
+  } finally { await sql.end(); }
+});
+
+test("P7 live sending needs OUTREACH_SEND_MODE=live, the live database and Gmail credentials", async () => {
+  process.env.DB_SCHEMA = schema;   // the import below must never resolve to the live schema
+  const { sendMode } = await import("../src/lib/outreach");
+  const gmail = { GMAIL_ADDRESS: "a@b.c", GMAIL_APP_PASSWORD: "x" };
+  expect(sendMode({ OUTREACH_SEND_MODE: "live", ...gmail }, "public")).toBe("live");
+  expect(sendMode({ OUTREACH_SEND_MODE: "live", ...gmail }, schema)).toBe("capture");
+  expect(sendMode({ ...gmail }, "public")).toBe("capture");
+  expect(sendMode({ OUTREACH_SEND_MODE: "live" }, "public")).toBe("capture");
+});
+
+test("P8 queue groups one person across jobs and releases backups after the first referral's follow-up date", async () => {
+  process.env.DB_SCHEMA = schema;
+  const { buildQueue } = await import("../src/lib/outreach");
+  const base = { kind: "referral", title: null, email: null, email_status: null, evidence: null, reason: null, hook: null, is_alumni: false, sent_at: null, followup_at: null,
+    message: null, subject: null, linkedin_message: "hi", connect_note: null, company: "Acme", company_id: "c1", stage: "ready", applied_at: null, job_url: null,
+    resume_filename: null, first_email_at: null, followup_email_at: null, job_emailed_by: null };
+  const rows = [
+    { ...base, id: "1", job_id: "j1", job_title: "FE", name: "Amy", linkedin_url: "https://in.linkedin.com/in/amy", status: "sent", followup_at: "2026-12-20", created_at: "1" },
+    { ...base, id: "2", job_id: "j2", job_title: "BE", name: "Amy", linkedin_url: "https://www.linkedin.com/in/amy/", status: "to_contact", created_at: "2" },
+    { ...base, id: "3", job_id: "j1", job_title: "FE", name: "Raj", linkedin_url: "https://www.linkedin.com/in/raj", status: "to_contact", created_at: "3" },
+  ];
+  const q1 = buildQueue(rows as never, "2026-12-14");
+  expect(q1.filter((i) => i.primary.name === "Amy")).toHaveLength(1);
+  expect(q1.find((i) => i.primary.name === "Amy")!.ids.sort()).toEqual(["1", "2"]);
+  expect(q1.find((i) => i.primary.name === "Raj")!.state).toBe("queued");
+  const q2 = buildQueue(rows as never, "2026-12-21");
+  expect(q2.find((i) => i.primary.name === "Amy")!.state).toBe("followup");
+  expect(q2.find((i) => i.primary.name === "Raj")!.state).toBe("to_send");
+});
