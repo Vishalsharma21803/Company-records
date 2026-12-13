@@ -1,0 +1,199 @@
+// Outreach queue and email sending (13 Dec 2026).
+// Sending safety: an email reaches Gmail ONLY when OUTREACH_SEND_MODE=live, the dashboard runs on the live database (schema "public")
+// and Gmail credentials are configured. Every other case (all test schemas, previews, local runs) records the email in
+// outreach_emails with mode 'capture' and never opens an SMTP connection.
+import { sql, schemaName } from "./db";
+import { logEvent } from "./queries";
+import { followUpDate } from "./followup";
+import { getProfile } from "./settings";
+
+export const DAILY_CAP = Math.max(1, Math.min(100, Number(process.env.OUTREACH_DAILY_CAP) || 40));
+export type SendMode = "live" | "capture";
+
+export function sendMode(env: Record<string, string | undefined> = process.env, schema = schemaName): SendMode {
+  const live = env.OUTREACH_SEND_MODE === "live" && schema === "public" && !!env.GMAIL_ADDRESS && !!env.GMAIL_APP_PASSWORD;
+  return live ? "live" : "capture";
+}
+
+const istToday = () => new Date(Date.now() + 5.5 * 36e5).toISOString().slice(0, 10);
+
+export async function sentToday(mode: SendMode = sendMode()): Promise<number> {
+  const [r] = await sql`select count(*)::int as n from outreach_emails where mode = ${mode} and status in ('sending','sent')
+    and (created_at at time zone 'Asia/Kolkata')::date = (now() at time zone 'Asia/Kolkata')::date`;
+  return r.n as number;
+}
+
+// ---------------- queue ----------------
+export type QueueRow = {
+  id: string; job_id: string; kind: string; name: string; title: string | null; linkedin_url: string | null; email: string | null; email_status: string | null;
+  evidence: string | null; reason: string | null; hook: string | null; is_alumni: boolean | null; status: string; sent_at: string | null; followup_at: string | null;
+  message: string | null; subject: string | null; linkedin_message: string | null; connect_note: string | null; created_at: string;
+  company: string; company_id: string; job_title: string; stage: string; applied_at: string | null; job_url: string | null;
+  resume_filename: string | null; first_email_at: string | null; followup_email_at: string | null; job_emailed_by: string | null;
+};
+export type QueueState = "to_send" | "queued" | "followup" | "waiting" | "done";
+export type QueueItem = {
+  key: string; state: QueueState; kind: string; ids: string[]; primary: QueueRow; jobs: { id: string; title: string; stage: string; url: string | null }[];
+  heldBy?: string; heldUntil?: string | null; outcome?: string;
+};
+
+const personKey = (r: QueueRow) => {
+  const slug = r.linkedin_url?.toLowerCase().match(/linkedin\.com\/in\/([^/?#]+)/)?.[1];
+  return slug ? `in:${decodeURIComponent(slug)}` : r.email?.toLowerCase() || r.name.trim().toLowerCase();
+};
+const STATUS_RANK: Record<string, number> = { referred: 5, replied: 4, sent: 3, no_reply: 2, to_contact: 1 };
+
+/** Group contacts per person per company, work out what's next, and allow one referral per company at a time. Pure: unit-testable. */
+export function buildQueue(rows: QueueRow[], today = istToday()): QueueItem[] {
+  const groups = new Map<string, QueueRow[]>();
+  for (const r of rows) {
+    const k = `${r.company_id}|${r.kind === "referral" ? "ref" : "hire"}|${personKey(r)}`;
+    groups.set(k, [...(groups.get(k) ?? []), r]);
+  }
+  const items: QueueItem[] = [];
+  for (const [key, rs] of groups) {
+    // the most advanced status wins; the newest job is the one the message talks about
+    const top = [...rs].sort((a, b) => (STATUS_RANK[b.status] ?? 0) - (STATUS_RANK[a.status] ?? 0))[0];
+    const primary = top.status === "to_contact" ? [...rs].sort((a, b) => String(b.applied_at ?? b.created_at).localeCompare(String(a.applied_at ?? a.created_at)))[0] : top;
+    let state: QueueState; let outcome: string | undefined;
+    if (top.status === "replied" || top.status === "referred") { state = "done"; outcome = top.status; }
+    else if (top.status === "no_reply") { state = "done"; outcome = "no_reply"; }
+    else if (top.status === "sent") state = top.followup_at && top.followup_at <= today && !top.followup_email_at ? "followup" : "waiting";
+    else state = "to_send";
+    items.push({ key, state, outcome, kind: primary.kind, ids: rs.map((r) => r.id), primary,
+      jobs: rs.map((r) => ({ id: r.job_id, title: r.job_title, stage: r.stage, url: r.job_url })) });
+  }
+  // One referral per company at a time: wait while one is out (sent, follow-up date not reached); otherwise release the best next one.
+  const byCompany = new Map<string, QueueItem[]>();
+  for (const it of items) if (it.kind === "referral") byCompany.set(it.primary.company_id, [...(byCompany.get(it.primary.company_id) ?? []), it]);
+  for (const list of byCompany.values()) {
+    const out = list.find((i) => i.state === "waiting");
+    const pending = list.filter((i) => i.state === "to_send")
+      .sort((a, b) => Number(!!b.primary.is_alumni) - Number(!!a.primary.is_alumni) || a.primary.created_at.localeCompare(b.primary.created_at));
+    pending.forEach((p, idx) => {
+      if (out) { p.state = "queued"; p.heldBy = out.primary.name; p.heldUntil = out.primary.followup_at; }
+      else if (idx > 0) { p.state = "queued"; p.heldBy = pending[0].primary.name; p.heldUntil = null; }
+    });
+  }
+  const order: Record<QueueState, number> = { followup: 0, to_send: 1, waiting: 2, queued: 3, done: 4 };
+  return items.sort((a, b) => order[a.state] - order[b.state] || (a.kind === "referral" ? 1 : 0) - (b.kind === "referral" ? 1 : 0)
+    || String(b.primary.applied_at ?? "").localeCompare(String(a.primary.applied_at ?? "")) || a.primary.company.localeCompare(b.primary.company));
+}
+
+export async function queueRows(): Promise<QueueRow[]> {
+  const rows = await sql`
+    select r.id, r.job_id, r.kind, r.name, r.title, r.linkedin_url, r.email, r.email_status, r.evidence, r.reason, r.hook, r.is_alumni, r.status,
+      r.sent_at, to_char(r.followup_at, 'YYYY-MM-DD') as followup_at, r.message, r.subject, r.linkedin_message, r.connect_note, r.created_at::text as created_at,
+      c.name as company, c.id as company_id, j.title as job_title, j.stage, j.applied_at::text as applied_at, coalesce(j.apply_url, j.url) as job_url,
+      (select rs.filename from resumes rs where rs.job_id = j.id and rs.is_current order by (rs.label ilike 'Tailored%') desc, rs.created_at desc limit 1) as resume_filename,
+      (select e.sent_at::text from outreach_emails e where e.referral_id = r.id and e.kind = 'first' and e.status = 'sent' limit 1) as first_email_at,
+      (select e.sent_at::text from outreach_emails e where e.referral_id = r.id and e.kind = 'followup' and e.status = 'sent' limit 1) as followup_email_at,
+      (select r2.name from outreach_emails e join referrals r2 on r2.id = e.referral_id where e.job_id = j.id and e.kind = 'first' and e.status in ('sending','sent') limit 1) as job_emailed_by
+    from referrals r join jobs j on j.id = r.job_id join companies c on c.id = j.company_id
+    where not j.archived and j.stage in ('ready','tailoring','applied','screening','interview','blocked')
+    order by r.created_at`;
+  return rows.map((r) => { const o = { ...r } as Record<string, unknown>; for (const k of Object.keys(o)) if (o[k] instanceof Date) o[k] = (o[k] as Date).toISOString(); return o as unknown as QueueRow; });
+}
+
+export async function getQueue() {
+  const mode = sendMode();
+  const rows = await queueRows();
+  const items = buildQueue(rows);
+  const count = (s: QueueState) => items.filter((i) => i.state === s).length;
+  return { items, mode, cap: DAILY_CAP, sent_today: await sentToday(mode), today: istToday(),
+    counts: { to_send: count("to_send"), followup: count("followup"), waiting: count("waiting"), queued: count("queued"), done: count("done") } };
+}
+
+// ---------------- sending ----------------
+export class SendError extends Error { constructor(message: string, public status = 409, public code = "blocked") { super(message); } }
+
+export function followupDraft(name: string, jobTitle: string, company: string, jobUrl: string | null, resumeLink: string, firstSentAt: string | null) {
+  const first = (name || "there").trim().split(/\s+/)[0];
+  const when = firstSentAt ? ` on ${new Date(firstSentAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" })}` : "";
+  return `Hi ${first},\n\nI wanted to follow up on my application for the ${jobTitle} role at ${company}${jobUrl ? ` (${jobUrl})` : ""}, which I wrote to you about${when}. ` +
+    `I'm still very interested and would be glad to share more about my work.\n\n${resumeLink ? `My resume: ${resumeLink}\n\n` : ""}Thank you for your time.\n\nBest regards,\nVishal Sharma`;
+}
+
+type Transport = (m: { from: string; to: string; subject: string; text: string; attachments: { filename: string; content: Buffer; contentType: string }[]; inReplyTo?: string; references?: string }) => Promise<{ messageId: string }>;
+
+async function gmailTransport(): Promise<Transport> {
+  const nodemailer = (await import("nodemailer")).default;
+  const t = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true,
+    auth: { user: process.env.GMAIL_ADDRESS!, pass: process.env.GMAIL_APP_PASSWORD!.replace(/\s/g, "") }, connectionTimeout: 15000, socketTimeout: 30000 });
+  return async (m) => { const info = await t.sendMail(m); return { messageId: String(info.messageId) }; };
+}
+
+export async function sendOutreachEmail(input: { referral_id: string; kind: "first" | "followup"; subject: string; body: string; confirm: boolean; confirm_risky?: boolean },
+  opts: { mode?: SendMode; transport?: Transport } = {}) {
+  if (input.confirm !== true) throw new SendError("Confirm before sending.", 400, "confirm_required");
+  const subject = input.subject.trim(); const body = input.body.trim();
+  if (!subject || !body) throw new SendError("Subject and message can't be empty.", 400, "empty");
+  const mode = opts.mode ?? sendMode();
+  const [r] = await sql`select r.id, r.job_id, r.kind, r.name, r.email, r.email_status, r.status, to_char(r.followup_at,'YYYY-MM-DD') as followup_at,
+      j.title, c.name as company from referrals r join jobs j on j.id = r.job_id join companies c on c.id = j.company_id where r.id = ${input.referral_id}`;
+  if (!r) throw new SendError("Contact not found.", 404, "not_found");
+  if (r.kind === "referral") throw new SendError("Referral contacts are messaged on LinkedIn, not by email.", 400, "referral");
+  if (!r.email) throw new SendError("This contact has no email address.", 400, "no_email");
+  if (!["verified", "published"].includes(String(r.email_status)) && input.confirm_risky !== true)
+    throw new SendError("This address isn't confirmed and may bounce. Tick the second confirmation to send anyway.", 409, "risky_confirm_required");
+  if (input.kind === "first") {
+    const [other] = await sql`select r2.name from outreach_emails e join referrals r2 on r2.id = e.referral_id where e.job_id = ${r.job_id} and e.kind = 'first' and e.status in ('sending','sent') limit 1`;
+    if (other) throw new SendError(`Already emailed ${other.name} about this job. One email per job, plus one follow-up.`, 409, "job_already_emailed");
+  } else {
+    const [first] = await sql`select 1 from outreach_emails where referral_id = ${r.id} and kind = 'first' and status = 'sent'`;
+    if (!first) throw new SendError("Send the first email before a follow-up.", 409, "no_first_email");
+    if (r.followup_at && r.followup_at > istToday()) throw new SendError(`The follow-up is due on ${r.followup_at}.`, 409, "followup_not_due");
+  }
+  if ((await sentToday(mode)) >= DAILY_CAP) throw new SendError(`Daily limit reached: ${DAILY_CAP} emails today. Try again tomorrow.`, 429, "daily_cap");
+
+  const profile = await getProfile();
+  const link = profile.resume_link?.trim() || "";
+  const text = link && !body.includes(link) ? `${body}\n\nResume: ${link}` : body;
+  const [resume] = await sql`select id, filename, pdf from resumes where job_id = ${r.job_id} and is_current order by (label ilike 'Tailored%') desc, created_at desc limit 1`;
+  const [prev] = input.kind === "followup" ? await sql`select message_id from outreach_emails where referral_id = ${r.id} and kind = 'first' and status = 'sent'` : [];
+
+  // Reserve the slot first: the unique index makes a double click or retry fail here, before anything is sent.
+  let row;
+  try {
+    [row] = await sql`insert into outreach_emails (referral_id, job_id, kind, mode, to_addr, subject, body, resume_id, attachment_filename)
+      values (${r.id}, ${r.job_id}, ${input.kind}, ${mode}, ${r.email}, ${subject}, ${text}, ${resume?.id ?? null}, ${resume?.filename ?? null}) returning id`;
+  } catch (e) {
+    if ((e as { code?: string }).code === "23505") throw new SendError(input.kind === "first" ? "This contact was already emailed." : "The follow-up was already sent.", 409, "duplicate");
+    throw e;
+  }
+  let messageId = `capture-${row.id}`;
+  if (mode === "live") {
+    try {
+      // Real Gmail only when the environment itself is live (never because a caller asked for mode 'live').
+      const send = opts.transport ?? (sendMode() === "live" ? await gmailTransport() : null);
+      if (!send) throw new Error("live sending is not enabled on this server");
+      const res = await send({ from: `"${profile.full_name || "Vishal Sharma"}" <${process.env.GMAIL_ADDRESS}>`, to: r.email, subject, text,
+        attachments: resume ? [{ filename: resume.filename, content: Buffer.from(resume.pdf as Buffer), contentType: "application/pdf" }] : [],
+        ...(prev?.message_id ? { inReplyTo: prev.message_id, references: prev.message_id } : {}) });
+      messageId = res.messageId;
+    } catch (e) {
+      const msg = (e as Error).message?.slice(0, 300) || "send failed";
+      await sql`update outreach_emails set status = 'failed', error = ${msg} where id = ${row.id}`;
+      throw new SendError(`Gmail didn't accept the email: ${msg}`, 502, "send_failed");
+    }
+  }   // capture mode never opens a transport, even if one is passed
+  await sql`update outreach_emails set status = 'sent', message_id = ${messageId}, sent_at = now() where id = ${row.id}`;
+  if (input.kind === "first") {
+    await sql`update referrals set status = case when status = 'to_contact' then 'sent' else status end, sent_at = coalesce(sent_at, now()),
+      followup_at = coalesce(followup_at, ${followUpDate()}::date), subject = ${subject}, message = ${body} where id = ${r.id}`;
+  } else {
+    await sql`update referrals set followup_at = null where id = ${r.id}`;
+  }
+  await logEvent(r.job_id, "outreach_email", { name: r.name, kind: input.kind, mode, to: r.email, attachment: resume?.filename ?? null });
+  return { ok: true, mode, sent_today: await sentToday(mode), cap: DAILY_CAP, attachment: resume?.filename ?? null };
+}
+
+export async function setStatuses(ids: string[], status: "to_contact" | "sent" | "replied" | "referred" | "no_reply") {
+  const fu = followUpDate();
+  const rows = await sql`update referrals set status = ${status},
+      sent_at = case when ${status} = 'sent' and sent_at is null then now() else sent_at end,
+      followup_at = case when ${status} = 'sent' and followup_at is null then ${fu}::date when ${status} in ('replied','referred','no_reply') then null else followup_at end
+    where id = any(${ids}::uuid[]) returning job_id, name`;
+  for (const r of rows) await logEvent(r.job_id, "referral", { name: r.name, status });
+  return rows.length;
+}

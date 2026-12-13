@@ -10,11 +10,13 @@ if reset and not re.fullmatch(r"test[a-z0-9_]*", schema):
     sys.exit("Reset is permitted only for explicitly named test schemas")
 c = connect(schema)
 if reset:
-    for t in ["treg_spend", "scrape_runs", "dot_answer_queue", "form_captures", "answers", "app_settings", "events", "emails", "referrals", "resumes", "jobs", "companies", "meta"]:
+    for t in ["outreach_emails", "treg_spend", "scrape_runs", "dot_answer_queue", "form_captures", "answers", "app_settings", "events", "emails", "referrals", "resumes", "jobs", "companies", "meta"]:
         c.execute(sql.SQL("drop table if exists {}.{}").format(sql.Identifier(schema), sql.Identifier(t)))
 c.execute((ROOT / "db/schema.sql").read_text().replace("create extension if not exists pgcrypto;", ""))
 c.execute((ROOT / "db/migrations/008_server_only_access.sql").read_text())
 c.execute((ROOT / "db/migrations/010_discovery_v4.sql").read_text())
+c.execute((ROOT / "db/migrations/011_outreach_messages.sql").read_text())
+c.execute((ROOT / "db/migrations/012_outreach_emails.sql").read_text())
 CSV = sorted(HOME.glob("slack-files/*vishal_job_matches_2026-12-05_v2.csv"))[-1]
 mi = sqlite3.connect(HOME / "linkedin_market_intel/data/03_aligned/market_intel.db")
 jd = dict(mi.execute("select job_posting_id, description from jobs").fetchall())
@@ -82,7 +84,31 @@ if schema != "public" and (schema == "test" or "--fixtures" in sys.argv):
     c.execute("""insert into referrals(job_id,kind,name,title,linkedin_url,email,email_status,evidence,subject,message) values (%s,'recruiter','Riya Recruiter',
         'Talent Acquisition, Postman India','https://www.linkedin.com/in/riya-recruiter','riya.recruiter@postman.example','verified','Named recruiter on the job post',
         'Application: Software Engineer','Hi Riya, I applied for the Software Engineer role today. I build React and Node apps at Sifars. Resume attached.')""", (pm,))
+    c.execute("""update referrals set linkedin_message='Hi Riya, I just applied for the Software Engineer role at Postman and saw you hire for the team. I build React and Node.js apps at Sifars. Happy to share my resume.',
+        connect_note='Hi Riya, I just applied for the Software Engineer role at Postman. I build React and Node.js apps at Sifars and would love to connect.', hook='Talent Acquisition at Postman India'
+        where name='Riya Recruiter'""")
+    c.execute("""update jobs set outreach_status='{"checked_at":"2026-12-13T10:00:00Z","hiring":"found","hiring_note":"Recruiter confirmed current on LinkedIn","referrals":0,"referral_note":"No current engineers found on LinkedIn"}'
+        where id=%s""", (pm,))
     c.execute("update referrals set is_alumni=true, tenure_months=14 where name='Test Person'")
+    # Outreach page fixtures (13 Dec): emails, one-referral-per-company and a follow-up due. Test schemas only send in capture mode.
+    va = c.execute("select j.id from jobs j join companies c on c.id=j.company_id where c.name ilike 'Vaiticka%%'").fetchone()[0]
+    c.execute("update jobs set stage='applied', applied_at=now() where id=%s", (va,))
+    c.execute("insert into resumes(job_id,label,filename,pdf,report) values (%s,'Tailored resume','vishal_sharma_vaiticka.pdf',%s,'**What changed:** React first.')", (va, base_pdf))
+    c.execute("""insert into referrals(job_id,kind,name,title,linkedin_url,email,email_status,subject,message,linkedin_message,connect_note,hook,created_at) values
+        (%s,'recruiter','Asha Catchall','Talent Acquisition','https://www.linkedin.com/in/asha-catchall','asha@vaiticka.example','catch_all','Application for React Developer – Vishal Sharma',
+         'Hi Asha, I applied for the React Developer role.','Hi Asha, I applied for the React Developer role at Vaiticka.','Hi Asha, I applied for the React Developer role.','Talent Acquisition at Vaiticka', now() - interval '3 minutes'),
+        (%s,'hiring_manager','Ben Verified','Engineering Manager','https://www.linkedin.com/in/ben-verified','ben@vaiticka.example','verified','Application for React Developer – Vishal Sharma',
+         'Hi Ben, I applied for the React Developer role.','Hi Ben, I applied for the React Developer role at Vaiticka.','Hi Ben, I applied.','Engineering Manager at Vaiticka', now() - interval '2 minutes'),
+        (%s,'referral','Ref Two','Software Engineer','https://www.linkedin.com/in/ref-two',null,null,null,null,'Hi Ref Two, would you refer me?','Hi Ref Two!','works with React', now() - interval '5 minutes'),
+        (%s,'referral','Ref One','Software Engineer','https://www.linkedin.com/in/ref-one',null,null,null,null,'Hi Ref One, fellow LPU grad here. Would you refer me?','Hi Ref One!','LPU alumni', now() - interval '1 minute')""", (va, va, va, va))
+    c.execute("update referrals set is_alumni=true where name='Ref One'")
+    qu = c.execute("select j.id from jobs j join companies c on c.id=j.company_id where c.name ilike 'Qualys%%'").fetchone()[0]
+    c.execute("update jobs set stage='applied', applied_at=now() - interval '8 days' where id=%s", (qu,))
+    rid = c.execute("""insert into referrals(job_id,kind,name,title,email,email_status,subject,message,status,sent_at,followup_at) values
+        (%s,'recruiter','Cara Followup','Recruiter','cara@qualys.example','verified','Application for Software Engineer – Vishal Sharma','Hi Cara, I applied.','sent',
+         now() - interval '8 days', (now() at time zone 'Asia/Kolkata')::date - 1) returning id""", (qu,)).fetchone()[0]
+    c.execute("""insert into outreach_emails(referral_id,job_id,kind,mode,status,to_addr,subject,body,message_id,sent_at,created_at) values
+        (%s,%s,'first','capture','sent','cara@qualys.example','Application for Software Engineer – Vishal Sharma','Hi Cara, I applied.','capture-fixture',now() - interval '8 days',now() - interval '8 days')""", (rid, qu))
     c.execute("""insert into scrape_runs(run_id,started_at,finished_at,verified_fits,expanded,stats,sources,errors) values
         ('20261212-090000', now() - interval '5 hours', now() - interval '4 hours', 17, true, '{"found": 640, "unique": 512}',
          '{"ATS watchlist": {"found": 120, "passed": 30, "verified": 9, "ready": 6, "tailoring": 3, "verify": 0, "cost_usd": 0},

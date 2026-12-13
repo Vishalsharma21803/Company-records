@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, ArrowUpRight, Copy, ExternalLink, FileDown, Loader2, Mail, Plus, Upload, X } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowUpRight, Copy, ExternalLink, FileDown, Loader2, Mail, Pencil, Plus, Upload, X } from "lucide-react";
 import { STAGES, verifyReasons } from "@/lib/stages";
 import type { JobRow } from "./useJobs";
 import { MatchEvidenceCard } from "./Evidence";
@@ -33,7 +33,7 @@ function describe(e: Detail["events"][number]): string {
 export function Drawer({ job, onClose, onPatch, onPatchReferral, reload }: {
   job: JobRow; onClose: () => void;
   onPatch: (id: string, data: Record<string, unknown>, msg?: string) => Promise<boolean>;
-  onPatchReferral: (jobId: string, refId: string, data: { status?: string; message?: string; subject?: string; email?: string }, msg?: string) => void;
+  onPatchReferral: PatchRef;
   reload: () => Promise<void>;
 }) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Overview");
@@ -267,12 +267,46 @@ function ResumeTab({ job, reload }: { job: JobRow; reload: () => Promise<void> }
 
 const KIND_LABEL: Record<string, string> = { recruiter: "Recruiter", hiring_manager: "Hiring manager", post_author: "Hiring post author", referral: "Referral" };
 type Contact = JobRow["referrals"][number];
+type RefPatch = { status?: string; message?: string; subject?: string; email?: string; linkedin_message?: string; connect_note?: string };
+type PatchRef = (jobId: string, refId: string, data: RefPatch, msg?: string) => void;
+const NOTE_MAX = 300;
+const words = (t: string) => t.trim().split(/\s+/).filter(Boolean).length;
 
-function ContactCard({ job, r, onPatchReferral }: { job: JobRow; r: Contact; onPatchReferral: (jobId: string, refId: string, data: { status?: string; message?: string; subject?: string; email?: string }, msg?: string) => void }) {
+/** The LinkedIn message: new rows keep it in linkedin_message; older rows without an email kept it in message. */
+export function linkedinText(r: Contact): string | null { return r.linkedin_message || (!r.email ? r.message : null) || null; }
+
+function MessageBlock({ label, meta, text, testid, children }: { label: string; meta?: React.ReactNode; text: string; testid: string; children?: React.ReactNode }) {
+  return (
+    <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+      <p className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500"><span>{label}</span>{meta && <span className="font-medium normal-case tracking-normal">{meta}</span>}</p>
+      <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700" data-testid={testid}>{text}</p>
+      {children && <div className="mt-2 flex flex-wrap items-center gap-2">{children}</div>}
+    </div>
+  );
+}
+
+function ContactCard({ job, r, onPatchReferral }: { job: JobRow; r: Contact; onPatchReferral: PatchRef }) {
   const toast = useToast();
   const hiring = r.kind !== "referral";
   const subject = r.subject || `Application: ${job.title} at ${job.company}`;
-  const mailto = r.email ? `mailto:${r.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(r.message ?? "")}` : null;
+  const li = linkedinText(r);
+  const emailBody = r.email ? r.message : null;
+  const mailto = r.email ? `mailto:${r.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(emailBody ?? "")}` : null;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState({ linkedin_message: li ?? "", connect_note: r.connect_note ?? "", message: emailBody ?? "", subject });
+  const noteLen = draft.connect_note.length;
+  async function copy(text: string, ok: string) { toast((await copyText(text)) ? ok : "Couldn't copy", true); }
+  async function copyAndOpen() {
+    const copied = await copyText(li!);
+    if (r.linkedin_url) window.open(r.linkedin_url, "_blank", "noopener,noreferrer");
+    toast(copied ? "Message copied · paste it in LinkedIn" : "Couldn't copy");
+  }
+  function save() {
+    if (noteLen > NOTE_MAX) return;
+    const d: RefPatch = { linkedin_message: draft.linkedin_message, connect_note: draft.connect_note };
+    if (r.email) { d.message = draft.message; d.subject = draft.subject; }
+    onPatchReferral(job.id, r.id, d, "Messages saved"); setEditing(false);
+  }
   return (
     <div className={cx("rounded-xl border p-3", hiring ? "border-slate-200 border-l-2 border-l-indigo-500 bg-white" : "border-slate-200 bg-white")} data-testid={hiring ? "contact-card" : "referral-card"} data-kind={r.kind}>
       <div className="flex items-start justify-between gap-2">
@@ -290,22 +324,53 @@ function ContactCard({ job, r, onPatchReferral }: { job: JobRow; r: Contact; onP
         </select>
       </div>
       {(r.evidence || r.reason) && <p className="mt-1 text-xs italic text-slate-500">{r.evidence || r.reason}</p>}
+      {r.hook && <p className="mt-1 text-xs text-slate-600" data-testid="contact-hook"><span className="font-semibold">Personalised on:</span> {r.hook}</p>}
       {r.email && (
         <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs" data-testid="contact-email">
           <Mail className="size-3.5 text-slate-400" /><span className="font-medium">{r.email}</span>
-          <span className={cx("rounded px-1 text-[10.5px] font-semibold", r.email_status === "verified" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800")}>{r.email_status === "verified" ? "verified" : r.email_status === "catch_all" ? "catch-all: may bounce" : "not verified"}</span>
+          <span className={cx("rounded px-1 text-[10.5px] font-semibold", r.email_status === "verified" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800")}>{r.email_status === "verified" ? "verified" : r.email_status === "catch_all" ? "catch-all: may bounce" : r.email_status === "published" ? "published by the company" : "not verified"}</span>
         </p>
       )}
-      {r.message && (
-        <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-          {r.email && <p className="text-xs text-slate-500"><span className="font-semibold">Subject:</span> {subject}</p>}
-          <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700" data-testid="contact-message">{r.message}</p>
+      {editing ? (
+        <div className="mt-2 space-y-2" data-testid="message-editor">
+          <label className="block text-xs font-semibold text-slate-600">LinkedIn message
+            <textarea aria-label="LinkedIn message" className={cx(inputCls, "mt-1 min-h-28 font-normal")} value={draft.linkedin_message} onChange={(e) => setDraft({ ...draft, linkedin_message: e.target.value })} />
+          </label>
+          <label className="block text-xs font-semibold text-slate-600">Connection note <span className={cx("font-medium", noteLen > NOTE_MAX ? "text-rose-600" : "text-slate-400")}>{noteLen}/{NOTE_MAX}</span>
+            <textarea aria-label="Connection note" className={cx(inputCls, "mt-1 min-h-16 font-normal")} value={draft.connect_note} onChange={(e) => setDraft({ ...draft, connect_note: e.target.value })} />
+          </label>
+          {r.email && <>
+            <label className="block text-xs font-semibold text-slate-600">Email subject<input aria-label="Email subject" className={cx(inputCls, "mt-1 font-normal")} value={draft.subject} onChange={(e) => setDraft({ ...draft, subject: e.target.value })} /></label>
+            <label className="block text-xs font-semibold text-slate-600">Email<textarea aria-label="Email body" className={cx(inputCls, "mt-1 min-h-28 font-normal")} value={draft.message} onChange={(e) => setDraft({ ...draft, message: e.target.value })} /></label>
+          </>}
+          {noteLen > NOTE_MAX && <p className="text-xs text-rose-600">LinkedIn limits connection notes to {NOTE_MAX} characters.</p>}
+          <div className="flex justify-end gap-2"><Button size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button><Button size="sm" variant="primary" data-testid="save-messages" disabled={noteLen > NOTE_MAX} onClick={save}>Save</Button></div>
         </div>
-      )}
+      ) : (<>
+        {li ? (
+          <MessageBlock label="LinkedIn message" meta={`${words(li)} words`} text={li} testid="linkedin-message">
+            <Button size="sm" variant="primary" data-testid="copy-linkedin-open" onClick={copyAndOpen}><Copy className="size-3.5" />{r.linkedin_url ? "Copy & open LinkedIn" : "Copy message"}</Button>
+            {r.linkedin_url && <Button size="sm" data-testid="copy-linkedin" onClick={() => copy(li, "Message copied")}><Copy className="size-3.5" />Copy only</Button>}
+          </MessageBlock>
+        ) : r.linkedin_url ? (
+          <p className="mt-2 rounded-lg border border-dashed border-slate-300 px-3 py-2 text-xs text-slate-500" data-testid="no-linkedin-message">No LinkedIn message drafted yet. Use Edit messages to write one.</p>
+        ) : null}
+        {r.connect_note && (
+          <MessageBlock label="Connection request note" meta={`${r.connect_note.length}/${NOTE_MAX} characters`} text={r.connect_note} testid="connect-note">
+            <Button size="sm" data-testid="copy-note" onClick={() => copy(r.connect_note!, "Note copied")}><Copy className="size-3.5" />Copy note</Button>
+          </MessageBlock>
+        )}
+        {emailBody && (
+          <MessageBlock label="Email" meta={<span><span className="font-semibold">Subject:</span> {subject}</span>} text={emailBody} testid="contact-message">
+            <Button size="sm" variant={li ? "secondary" : "primary"} data-testid="copy-message" onClick={() => copy(`Subject: ${subject}\n\n${emailBody}`, "Draft copied")}><Copy className="size-3.5" />Copy email</Button>
+            {r.status === "to_contact" && <a href="/outreach" data-testid="send-from-outreach" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-700 ring-1 ring-indigo-200 bg-white hover:bg-indigo-50"><Mail className="size-3.5" />Send from Outreach</a>}
+            {mailto && <a href={mailto} data-testid="mailto" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium ring-1 ring-slate-200 bg-white hover:bg-slate-50"><Mail className="size-3.5" />Open in mail app</a>}
+          </MessageBlock>
+        )}
+      </>)}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        {r.message && <Button size="sm" variant="primary" data-testid="copy-message" onClick={async () => toast((await copyText(r.email ? `Subject: ${subject}\n\n${r.message}` : r.message!)) ? "Draft copied" : "Couldn't copy")}><Copy className="size-3.5" />{r.email ? "Copy email" : "Copy message"}</Button>}
-        {mailto && <a href={mailto} data-testid="mailto" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium ring-1 ring-slate-200 bg-white hover:bg-slate-50"><Mail className="size-3.5" />Open in mail app</a>}
         {r.linkedin_url && <a href={r.linkedin_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-[#0a66c2] hover:underline">LinkedIn profile<ExternalLink className="size-3" /></a>}
+        {!editing && <Button size="sm" variant="ghost" data-testid="edit-messages" onClick={() => { setDraft({ linkedin_message: li ?? "", connect_note: r.connect_note ?? "", message: emailBody ?? "", subject }); setEditing(true); }}><Pencil className="size-3.5" />Edit messages</Button>}
         {r.status === "to_contact" && <Button size="sm" data-testid="mark-sent" onClick={() => onPatchReferral(job.id, r.id, { status: "sent" }, "Marked sent · follow-up in 5 business days")}>Mark sent</Button>}
         {r.sent_at && <span className="text-xs text-slate-400">sent {fmtDate(r.sent_at)}</span>}
         {r.followup_at && r.status === "sent" && <span className="text-xs font-medium text-indigo-700" data-testid="followup-date">Follow up {fmtDate(r.followup_at)}</span>}
@@ -314,18 +379,21 @@ function ContactCard({ job, r, onPatchReferral }: { job: JobRow; r: Contact; onP
   );
 }
 
-function OutreachTab({ job, onPatchReferral, reload }: { job: JobRow; onPatchReferral: (jobId: string, refId: string, data: { status?: string; message?: string; subject?: string; email?: string }, msg?: string) => void; reload: () => Promise<void> }) {
+function OutreachTab({ job, onPatchReferral, reload }: { job: JobRow; onPatchReferral: PatchRef; reload: () => Promise<void> }) {
   const [adding, setAdding] = useState(false);
-  const [f, setF] = useState({ name: "", title: "", linkedin_url: "", message: "", kind: "referral", email: "" });
+  const blank = { name: "", title: "", linkedin_url: "", message: "", kind: "referral", email: "" };
+  const [f, setF] = useState(blank);
   const [err, setErr] = useState("");
   const toast = useToast();
   const hiring = job.referrals.filter((r) => r.kind !== "referral");
   const referrals = job.referrals.filter((r) => r.kind === "referral");
+  const st = job.outreach_status;
   async function add(e: React.FormEvent) {
     e.preventDefault(); setErr("");
-    const r = await fetch(`/api/jobs/${job.id}/referrals`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f) });
+    const body = { ...f, ...(f.email ? {} : { linkedin_message: f.message, message: "" }) };
+    const r = await fetch(`/api/jobs/${job.id}/referrals`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!r.ok) { setErr((await r.json().catch(() => ({}))).error || "Couldn't add"); return; }
-    setF({ name: "", title: "", linkedin_url: "", message: "", kind: "referral", email: "" }); setAdding(false); await reload(); toast("Contact added");
+    setF(blank); setAdding(false); await reload(); toast("Contact added");
   }
   return (
     <div className="space-y-4" data-testid="outreach-tab">
@@ -334,16 +402,17 @@ function OutreachTab({ job, onPatchReferral, reload }: { job: JobRow; onPatchRef
         {!adding && <Button size="sm" onClick={() => setAdding(true)}><Plus className="size-3.5" />Add contact</Button>}
       </div>
       <p className="text-xs text-slate-600" data-testid="outreach-rules">
-        Email the hiring contact after applying, ask one referral at a time, and follow up once after five business days.
+        Email the hiring contact after applying, ask one referral at a time, and follow up once after five business days. Messages are drafts: read them before sending.
       </p>
+      {st?.checked_at && <p className="text-[11px] text-slate-500" data-testid="outreach-checked">dot searched for contacts {fmtDate(st.checked_at)}.</p>}
       <section className="space-y-2">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-800">Hiring contacts <span className="rounded-md bg-slate-100 px-1.5 text-xs font-medium tabular-nums text-slate-600">{hiring.length}</span></h3>
-        {!hiring.length && <Empty icon={<Mail className="size-5" />}>No recruiter or hiring manager found yet. dot looks one up once the job is a verified fit.</Empty>}
+        {!hiring.length && <Empty icon={<Mail className="size-5" />}>{st?.hiring_note ? <>No hiring contact yet. <span data-testid="hiring-note">{st.hiring_note}</span></> : "No recruiter or hiring manager found yet. dot looks one up once the job is a verified fit."}</Empty>}
         {hiring.map((r) => <ContactCard key={r.id} job={job} r={r} onPatchReferral={onPatchReferral} />)}
       </section>
       <section className="space-y-2">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-800">Referrals <span className="rounded-md bg-slate-100 px-1.5 text-xs font-medium tabular-nums text-slate-600">{referrals.length}</span></h3>
-        {!referrals.length && !adding && <Empty icon={<Plus className="size-5" />}>No referral contacts yet. Ask dot to find people at {job.company}, or add one yourself.</Empty>}
+        {!referrals.length && !adding && <Empty icon={<Plus className="size-5" />}>No referral contacts yet. {st?.referral_note ? <span data-testid="referral-note">{st.referral_note}</span> : <>Ask dot to find people at {job.company}, or add one yourself.</>}</Empty>}
         {referrals.map((r) => <ContactCard key={r.id} job={job} r={r} onPatchReferral={onPatchReferral} />)}
       </section>
       {adding ? (
@@ -355,7 +424,7 @@ function OutreachTab({ job, onPatchReferral, reload }: { job: JobRow; onPatchRef
           <input className={inputCls} placeholder="Role at the company" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
           <input className={inputCls} placeholder="Work email (optional)" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
           <input className={inputCls} placeholder="LinkedIn profile URL" value={f.linkedin_url} onChange={(e) => setF({ ...f, linkedin_url: e.target.value })} />
-          <textarea className={cx(inputCls, "min-h-20")} placeholder="Message (optional)" value={f.message} onChange={(e) => setF({ ...f, message: e.target.value })} />
+          <textarea className={cx(inputCls, "min-h-20")} placeholder={f.email ? "Email message (optional)" : "LinkedIn message (optional)"} value={f.message} onChange={(e) => setF({ ...f, message: e.target.value })} />
           {err && <p className="text-sm text-rose-600">{err}</p>}
           <div className="flex gap-2 justify-end"><Button type="button" variant="ghost" size="sm" onClick={() => setAdding(false)}>Cancel</Button><Button type="submit" variant="primary" size="sm">Add contact</Button></div>
         </form>

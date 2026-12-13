@@ -56,14 +56,15 @@ export function ReferralButton({ job, onPatch, onOpenDrawer }: {
                   )}
                 </div>
                 {r.reason && <p className="mt-1 text-xs text-slate-500 italic">{r.reason}</p>}
-                {r.message && <p className="mt-2 whitespace-pre-wrap rounded-md bg-slate-50 p-2 text-xs leading-relaxed text-slate-700" data-testid="referral-message">{r.message}</p>}
-                <div className="mt-2 flex items-center gap-2">
-                  {r.message && (
+                {(() => { const m = r.linkedin_message || r.message; return m ? <>
+                  <p className="mt-2 whitespace-pre-wrap rounded-md bg-slate-50 p-2 text-xs leading-relaxed text-slate-700" data-testid="referral-message">{m}</p>
+                  <div className="mt-2 flex items-center gap-2">
                     <Button size="sm" variant="primary" data-testid="copy-referral" onClick={async () => {
-                      const ok = await copyText(r.message!);
-                      toast(ok ? "Message copied: paste it in LinkedIn" : "Couldn't copy", ok);
-                    }}><Copy className="size-3.5" />Copy message</Button>
-                  )}
+                      const ok = await copyText(m);
+                      toast(ok ? (r.linkedin_message || !r.email ? "Message copied: paste it in LinkedIn" : "Email copied") : "Couldn't copy", ok);
+                    }}><Copy className="size-3.5" />{r.linkedin_message || !r.email ? "Copy LinkedIn message" : "Copy email"}</Button>
+                  </div></> : null; })()}
+                <div className="mt-2 flex items-center gap-2">
                   {r.status === "to_contact" ? (
                     <Button size="sm" data-testid="mark-sent" onClick={() => onPatch(r.id, { status: "sent" }, `Marked as sent to ${r.name}`)}><Send className="size-3.5" />Mark sent</Button>
                   ) : (

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { BarChart3, Briefcase, CircleHelp, Download, Inbox, MessageCircle, KanbanSquare, LayoutDashboard, LogOut, Plus, Settings } from "lucide-react";
+import { BarChart3, Briefcase, CircleHelp, Download, Inbox, MessageCircle, KanbanSquare, LayoutDashboard, LogOut, Plus, Settings, Send } from "lucide-react";
 import { STAGES } from "@/lib/stages";
 import { triggerGmailSync, triggerInitialReloadSync } from "@/lib/gmail-sync-client";
 import { Modal } from "./Modal";
@@ -39,6 +39,7 @@ export function Shell({ children, onAdd, slackThread, fullHeight = false }: { ch
     { href: "/", label: "Home", icon: LayoutDashboard },
     { href: "/board", label: "Board", icon: KanbanSquare },
     { href: "/inbox", label: "Inbox", icon: Inbox },
+    { href: "/outreach", label: "Outreach", icon: Send },
     { href: "/sources", label: "Sources", icon: BarChart3 },
     { href: "/settings", label: "Settings", icon: Settings },
   ];
@@ -48,11 +49,11 @@ export function Shell({ children, onAdd, slackThread, fullHeight = false }: { ch
     <span>Company Records</span>
   </Link>;
   function navigation(vertical: boolean) {
-    return <nav aria-label="Main navigation" className={vertical ? "flex flex-col gap-1" : "grid grid-cols-5 gap-1 px-3 pb-2"}>
+    return <nav aria-label="Main navigation" className={vertical ? "flex flex-col gap-1" : "grid grid-cols-6 gap-0.5 px-2 pb-1.5"}>
       {nav.map((item) => <Link key={item.href} href={item.href}
         onClick={item.href === "/inbox" ? () => { triggerGmailSync({ reason: "inbox", force: true }); } : undefined}
         aria-current={path === item.href ? "page" : undefined}
-        className={cx("workspace-nav flex items-center rounded-lg", vertical ? "gap-2.5 px-3 py-2 text-sm" : "justify-center gap-1 px-1 py-2 text-xs")}>
+        className={cx("workspace-nav flex items-center rounded-lg", vertical ? "gap-2.5 px-3 py-2 text-sm" : "min-w-0 flex-col justify-center gap-0.5 px-0.5 py-1 text-[10.5px] leading-tight")}>
         <item.icon className="size-4 shrink-0" /><span>{item.label}</span>
       </Link>)}
     </nav>;

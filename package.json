@@ -9,11 +9,13 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@types/nodemailer": "^8.0.2",
     "clsx": "^2.1.1",
     "imapflow": "^2.12.2",
     "jszip": "^3.10.2",
     "lucide-react": "^1.88.0",
     "next": "15.5.29",
+    "nodemailer": "^7.0.13",
     "postal-mime": "^4.2.1",
     "postgres": "^4.2.0",
     "react": "19.1.0",
