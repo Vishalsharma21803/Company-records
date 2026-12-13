@@ -1,6 +1,6 @@
 // Outreach queue and email sending (13 Dec 2026).
 // Sending safety: an email reaches Gmail ONLY when Vishal switched live sending on (Outreach page), the dashboard runs on the live database
-// (schema "public"), Gmail credentials are configured and OUTREACH_SEND_MODE isn't 'off'. Every other case (all test schemas, previews, local runs) records the email in
+// (schema "public"), Vercel is running Production, Gmail credentials are configured, and the server kill switch is off. Every other case (all test schemas, previews, local runs) records the email in
 // outreach_emails with mode 'capture' and never opens an SMTP connection.
 import { sql, schemaName } from "./db";
 import { logEvent } from "./queries";
@@ -12,8 +12,9 @@ export type SendMode = "live" | "capture";
 
 /** Why live sending can't be switched on in this environment, or null when it can. Pure: unit-tested. */
 export function liveBlocker(env: Record<string, string | undefined> = process.env, schema = schemaName): string | null {
-  if (env.OUTREACH_SEND_MODE === "off") return "Switched off on the server (OUTREACH_SEND_MODE=off).";
   if (schema !== "public") return "This dashboard runs on a test database, so emails are only recorded.";
+  if (env.OUTREACH_SEND_MODE === "off") return "Switched off on the server (OUTREACH_SEND_MODE=off).";
+  if (env.VERCEL_ENV !== "production") return "Live sending is available only on the production dashboard.";
   if (!env.GMAIL_ADDRESS || !env.GMAIL_APP_PASSWORD) return "Gmail isn't connected on the server.";
   return null;
 }
@@ -23,7 +24,7 @@ export function sendMode(switchOn: boolean, env: Record<string, string | undefin
 }
 export async function liveSwitch(): Promise<boolean> {
   const [r] = await sql`select value from app_settings where key = 'outreach'`;
-  return !!(r?.value as { live?: boolean } | undefined)?.live;
+  return (r?.value as { live?: boolean } | undefined)?.live === true;
 }
 export async function setLiveSwitch(on: boolean) {
   await sql`insert into app_settings(key, value) values ('outreach', ${sql.json({ live: on, changed_at: new Date().toISOString() })})
@@ -141,12 +142,18 @@ async function gmailTransport(): Promise<Transport> {
   return async (m) => { const info = await t.sendMail(m); return { messageId: String(info.messageId) }; };
 }
 
-export async function sendOutreachEmail(input: { referral_id: string; kind: "first" | "followup"; subject: string; body: string; confirm: boolean; confirm_risky?: boolean },
+export async function sendOutreachEmail(input: { referral_id: string; kind: "first" | "followup"; subject: string; body: string; confirm: boolean; confirm_risky?: boolean; expected_mode?: SendMode },
   opts: { mode?: SendMode; transport?: Transport } = {}) {
   if (input.confirm !== true) throw new SendError("Confirm before sending.", 400, "confirm_required");
   const subject = input.subject.trim(); const body = input.body.trim();
   if (!subject || !body) throw new SendError("Subject and message can't be empty.", 400, "empty");
   const mode = opts.mode ?? (await currentMode());
+  if ((input.expected_mode ?? "capture") !== mode) {
+    throw new SendError("Email delivery mode changed. Reload Outreach and confirm again.", 409, "mode_changed");
+  }
+  if (schemaName === "public" && mode === "capture") {
+    throw new SendError("Live email sending is off. Turn it on before sending.", 409, "live_disabled");
+  }
   const [r] = await sql`select r.id, r.job_id, r.kind, r.name, r.email, r.email_status, r.status, to_char(r.followup_at,'YYYY-MM-DD') as followup_at,
       j.title, c.name as company from referrals r join jobs j on j.id = r.job_id join companies c on c.id = j.company_id where r.id = ${input.referral_id}`;
   if (!r) throw new SendError("Contact not found.", 404, "not_found");

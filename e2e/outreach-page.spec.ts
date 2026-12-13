@@ -24,7 +24,7 @@ test("P2 Send email asks first, attaches the job's PDF, records in capture mode 
   await login(page); await page.goto("/outreach");
   await item(page, "Ben Verified").getByTestId("send-email").click();
   const dlg = page.getByTestId("send-dialog");
-  await expect(dlg.getByTestId("send-mode")).toContainText("not sent");
+  await expect(dlg.getByTestId("send-mode")).toContainText("No email is delivered");
   await expect(dlg.getByTestId("send-attachment")).toContainText("vishal_sharma_vaiticka.pdf");
   await expect(dlg.getByTestId("send-count")).toContainText("0/40");
   await dlg.getByLabel("Message").fill("Hi Ben, I applied for the React Developer role. Thanks!");
@@ -56,6 +56,8 @@ test("P3 server refuses unconfirmed, risky, duplicate and referral sends", async
     const post = (data: object) => page.request.post("/api/outreach/send", { data });
     const base = { kind: "first", subject: "Hello", body: "Hi" };
     expect((await post({ ...base, referral_id: ids["Ben Verified"] })).status()).toBe(400);                      // no confirm
+    const stale = await post({ ...base, referral_id: ids["Ben Verified"], confirm: true, expected_mode: "live" });
+    expect(stale.status()).toBe(409); expect((await stale.json()).code).toBe("mode_changed");
     const risky = await post({ ...base, referral_id: ids["Asha Catchall"], confirm: true });
     expect(risky.status()).toBe(409); expect((await risky.json()).code).toBe("risky_confirm_required");
     const job = await post({ ...base, referral_id: ids["Asha Catchall"], confirm: true, confirm_risky: true });
@@ -115,9 +117,11 @@ test("P6 daily limit of 40 is enforced by the server", async ({ page }) => {
 test("P7 live sending needs the dashboard switch, the live database and Gmail; a test database can never go live", async ({ page }) => {
   process.env.DB_SCHEMA = schema;   // the import below must never resolve to the live schema
   const { sendMode, liveBlocker } = await import("../src/lib/outreach");
-  const gmail = { GMAIL_ADDRESS: "a@b.c", GMAIL_APP_PASSWORD: "x" };
+  const gmail = { GMAIL_ADDRESS: "a@b.c", GMAIL_APP_PASSWORD: "x", VERCEL_ENV: "production" };
   expect(sendMode(true, gmail, "public")).toBe("live");
   expect(sendMode(false, gmail, "public")).toBe("capture");
+  expect(sendMode(true, { ...gmail, VERCEL_ENV: "preview" }, "public")).toBe("capture");
+  expect(sendMode(true, { ...gmail, VERCEL_ENV: undefined }, "public")).toBe("capture");
   expect(sendMode(true, gmail, schema)).toBe("capture");
   expect(sendMode(true, {}, "public")).toBe("capture");
   expect(sendMode(true, { ...gmail, OUTREACH_SEND_MODE: "off" }, "public")).toBe("capture");

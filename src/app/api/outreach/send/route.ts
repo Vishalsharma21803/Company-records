@@ -9,6 +9,7 @@ const B = z.object({
   subject: z.string().max(300),
   body: z.string().max(10000),
   confirm: z.literal(true, { message: "Confirm before sending." }),
+  expected_mode: z.enum(["capture", "live"]).optional(),
   confirm_risky: z.boolean().optional(),
 });
 export async function POST(req: Request) {
