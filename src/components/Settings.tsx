@@ -6,6 +6,7 @@ import { ProfileDetails } from "./ProfileDetails";
 import { EMPTY_PROFILE_PLACEHOLDER, type ProfileShape } from "./ProfileDetails";
 import { Button, copyText, cx, inputCls, useToast } from "./ui";
 import { ScraperSettingsSection } from "./ScraperSettings";
+import { LiveSendingSwitch } from "./LiveSendingSwitch";
 import type { ScraperHealth, ScraperSettings } from "@/lib/scraper-settings";
 
 type Profile = ProfileShape;
@@ -194,6 +195,11 @@ export function SettingsPage({ slackThread }: { slackThread?: string }) {
 
       <ScraperSettingsSection key={JSON.stringify(d.scraper)} saved={d.scraper} health={d.scraperHealth} busy={busy !== ""} onSave={(scraper) => save({ scraper }, "Scraping choices saved")} />
 
+      <section className="rounded-2xl border border-slate-200 bg-white p-5" data-testid="email-sending-settings">
+        <h2 className="font-semibold">Outreach email sending</h2>
+        <p className="mt-1 mb-3 text-sm text-slate-600">When on, emails you send from the Outreach page go from your Gmail. Each one still asks before it goes.</p>
+        <LiveSendingSwitch compact />
+      </section>
       <section className="rounded-2xl border border-slate-200 bg-white p-5" data-testid="token-settings">
         <h2 className="font-semibold">Chrome extension</h2>
         <p className="mt-1 text-sm text-slate-600">Each browser gets its own token, used instead of your password. Several can be connected at once; adding one never disconnects the others.</p>

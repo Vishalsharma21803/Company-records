@@ -1,6 +1,6 @@
 // Outreach queue and email sending (13 Dec 2026).
-// Sending safety: an email reaches Gmail ONLY when OUTREACH_SEND_MODE=live, the dashboard runs on the live database (schema "public")
-// and Gmail credentials are configured. Every other case (all test schemas, previews, local runs) records the email in
+// Sending safety: an email reaches Gmail ONLY when Vishal switched live sending on (Outreach page), the dashboard runs on the live database
+// (schema "public"), Vercel is running Production, Gmail credentials are configured, and the server kill switch is off. Every other case (all test schemas, previews, local runs) records the email in
 // outreach_emails with mode 'capture' and never opens an SMTP connection.
 import { sql, schemaName } from "./db";
 import { logEvent } from "./queries";
@@ -10,14 +10,32 @@ import { getProfile } from "./settings";
 export const DAILY_CAP = Math.max(1, Math.min(100, Number(process.env.OUTREACH_DAILY_CAP) || 40));
 export type SendMode = "live" | "capture";
 
-export function sendMode(env: Record<string, string | undefined> = process.env, schema = schemaName): SendMode {
-  const live = env.OUTREACH_SEND_MODE === "live" && schema === "public" && !!env.GMAIL_ADDRESS && !!env.GMAIL_APP_PASSWORD;
-  return live ? "live" : "capture";
+/** Why live sending can't be switched on in this environment, or null when it can. Pure: unit-tested. */
+export function liveBlocker(env: Record<string, string | undefined> = process.env, schema = schemaName): string | null {
+  if (schema !== "public") return "This dashboard runs on a test database, so emails are only recorded.";
+  if (env.OUTREACH_SEND_MODE === "off") return "Switched off on the server (OUTREACH_SEND_MODE=off).";
+  if (env.VERCEL_ENV !== "production") return "Live sending is available only on the production dashboard.";
+  if (!env.GMAIL_ADDRESS || !env.GMAIL_APP_PASSWORD) return "Gmail isn't connected on the server.";
+  return null;
 }
+/** Live only when you switched it on in the dashboard AND the environment allows it (live database, Gmail connected, no server kill switch). */
+export function sendMode(switchOn: boolean, env: Record<string, string | undefined> = process.env, schema = schemaName): SendMode {
+  return switchOn && liveBlocker(env, schema) === null ? "live" : "capture";
+}
+export async function liveSwitch(): Promise<boolean> {
+  const [r] = await sql`select value from app_settings where key = 'outreach'`;
+  return (r?.value as { live?: boolean } | undefined)?.live === true;
+}
+export async function setLiveSwitch(on: boolean) {
+  await sql`insert into app_settings(key, value) values ('outreach', ${sql.json({ live: on, changed_at: new Date().toISOString() })})
+    on conflict (key) do update set value = excluded.value, updated_at = now()`;
+  await logEvent(null, "outreach_live_switch", { live: on });
+}
+export async function currentMode(): Promise<SendMode> { return sendMode(await liveSwitch()); }
 
 const istToday = () => new Date(Date.now() + 5.5 * 36e5).toISOString().slice(0, 10);
 
-export async function sentToday(mode: SendMode = sendMode()): Promise<number> {
+export async function sentToday(mode: SendMode): Promise<number> {
   const [r] = await sql`select count(*)::int as n from outreach_emails where mode = ${mode} and status in ('sending','sent')
     and (created_at at time zone 'Asia/Kolkata')::date = (now() at time zone 'Asia/Kolkata')::date`;
   return r.n as number;
@@ -96,11 +114,12 @@ export async function queueRows(): Promise<QueueRow[]> {
 }
 
 export async function getQueue() {
-  const mode = sendMode();
+  const on = await liveSwitch();
+  const mode = sendMode(on);
   const rows = await queueRows();
   const items = buildQueue(rows);
   const count = (s: QueueState) => items.filter((i) => i.state === s).length;
-  return { items, mode, cap: DAILY_CAP, sent_today: await sentToday(mode), today: istToday(),
+  return { items, mode, live_switch: on, live_blocker: liveBlocker(), cap: DAILY_CAP, sent_today: await sentToday(mode), today: istToday(),
     counts: { to_send: count("to_send"), followup: count("followup"), waiting: count("waiting"), queued: count("queued"), done: count("done") } };
 }
 
@@ -123,12 +142,18 @@ async function gmailTransport(): Promise<Transport> {
   return async (m) => { const info = await t.sendMail(m); return { messageId: String(info.messageId) }; };
 }
 
-export async function sendOutreachEmail(input: { referral_id: string; kind: "first" | "followup"; subject: string; body: string; confirm: boolean; confirm_risky?: boolean },
+export async function sendOutreachEmail(input: { referral_id: string; kind: "first" | "followup"; subject: string; body: string; confirm: boolean; confirm_risky?: boolean; expected_mode?: SendMode },
   opts: { mode?: SendMode; transport?: Transport } = {}) {
   if (input.confirm !== true) throw new SendError("Confirm before sending.", 400, "confirm_required");
   const subject = input.subject.trim(); const body = input.body.trim();
   if (!subject || !body) throw new SendError("Subject and message can't be empty.", 400, "empty");
-  const mode = opts.mode ?? sendMode();
+  const mode = opts.mode ?? (await currentMode());
+  if ((input.expected_mode ?? "capture") !== mode) {
+    throw new SendError("Email delivery mode changed. Reload Outreach and confirm again.", 409, "mode_changed");
+  }
+  if (schemaName === "public" && mode === "capture") {
+    throw new SendError("Live email sending is off. Turn it on before sending.", 409, "live_disabled");
+  }
   const [r] = await sql`select r.id, r.job_id, r.kind, r.name, r.email, r.email_status, r.status, to_char(r.followup_at,'YYYY-MM-DD') as followup_at,
       j.title, c.name as company from referrals r join jobs j on j.id = r.job_id join companies c on c.id = j.company_id where r.id = ${input.referral_id}`;
   if (!r) throw new SendError("Contact not found.", 404, "not_found");
@@ -165,7 +190,7 @@ export async function sendOutreachEmail(input: { referral_id: string; kind: "fir
   if (mode === "live") {
     try {
       // Real Gmail only when the environment itself is live (never because a caller asked for mode 'live').
-      const send = opts.transport ?? (sendMode() === "live" ? await gmailTransport() : null);
+      const send = opts.transport ?? ((await currentMode()) === "live" ? await gmailTransport() : null);
       if (!send) throw new Error("live sending is not enabled on this server");
       const res = await send({ from: `"${profile.full_name || "Vishal Sharma"}" <${process.env.GMAIL_ADDRESS}>`, to: r.email, subject, text,
         attachments: resume ? [{ filename: resume.filename, content: Buffer.from(resume.pdf as Buffer), contentType: "application/pdf" }] : [],

@@ -10,10 +10,11 @@ export type SendTarget = {
 };
 
 /** The "Are you sure?" step: nothing is sent until "Send now" is pressed here. The server enforces the same rules again. */
-export function SendEmailDialog({ target, mode, sentToday, cap, onClose, onSent }: {
+export function SendEmailDialog({ target, mode: initialMode, sentToday, cap, onClose, onSent }: {
   target: SendTarget; mode: "live" | "capture"; sentToday: number; cap: number; onClose: () => void; onSent: (r: { sent_today: number }) => void;
 }) {
   const toast = useToast();
+  const [mode] = useState(initialMode);
   const [subject, setSubject] = useState(target.subject);
   const [body, setBody] = useState(target.body);
   const [risky, setRisky] = useState(false);
@@ -26,7 +27,7 @@ export function SendEmailDialog({ target, mode, sentToday, cap, onClose, onSent 
     if (!canSend) return;
     setBusy(true); setErr("");
     const r = await fetch("/api/outreach/send", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ referral_id: target.referral_id, kind: target.kind, subject, body, confirm: true, confirm_risky: needsRisky ? risky : undefined }) });
+      body: JSON.stringify({ referral_id: target.referral_id, kind: target.kind, subject, body, confirm: true, expected_mode: mode, confirm_risky: needsRisky ? risky : undefined }) });
     const d = await r.json().catch(() => ({}));
     setBusy(false);
     if (!r.ok) { setErr(d.error || "Couldn't send"); return; }
@@ -40,7 +41,7 @@ export function SendEmailDialog({ target, mode, sentToday, cap, onClose, onSent 
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           {mode === "live"
             ? <span>This sends a <b>real email from your Gmail</b> to {target.name}. It can&apos;t be undone. Read it before you press Send now.</span>
-            : <span><b>Test mode:</b> the email is recorded on the dashboard and <b>not sent</b>. Live sending is switched off.</span>}
+            : <span><b>Test mode:</b> No email is delivered. Test databases record the attempt.</span>}
         </div>
         <p className="text-sm"><span className="font-semibold">To:</span> {target.name} &lt;{target.email}&gt; <span className="text-xs text-slate-500">· {target.job_title} at {target.company}</span></p>
         <label className="block text-xs font-semibold text-slate-600">Subject
