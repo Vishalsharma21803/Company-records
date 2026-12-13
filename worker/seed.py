@@ -47,6 +47,7 @@ for r in csv.DictReader(open(CSV)):
         c.execute("insert into resumes(job_id,label,filename,pdf,report) values (%s,'Base resume (current)','vishal_sharma_resume.pdf',%s,%s)",
                   (jid, base_pdf, "Current one-page resume fits this job as-is; no tailoring needed."))
 if schema != "public" and (schema == "test" or "--fixtures" in sys.argv):
+    c.execute("insert into resumes(label,filename,pdf) values ('Original outreach resume','vishal_sharma_resume.pdf',%s)", (base_pdf,))
     import subprocess
     facts = subprocess.run(["pdftotext", "-layout", str(HOME / "job_hunt/vishal_sharma_master_resume.pdf"), "-"], capture_output=True, text=True).stdout
     c.execute("""insert into app_settings(key, value) values ('profile', %s) on conflict (key) do update set value=excluded.value""",

@@ -22,7 +22,7 @@ export function SendEmailDialog({ target, mode: initialMode, sentToday, cap, onC
   const [err, setErr] = useState("");
   const needsRisky = !["verified", "published"].includes(String(target.email_status));
   const capped = sentToday >= cap;
-  const canSend = !busy && !capped && subject.trim() && body.trim() && (!needsRisky || risky);
+  const canSend = !busy && !capped && !!target.attachment && subject.trim() && body.trim() && (!needsRisky || risky);
   async function send() {
     if (!canSend) return;
     setBusy(true); setErr("");
@@ -51,7 +51,7 @@ export function SendEmailDialog({ target, mode: initialMode, sentToday, cap, onC
           <textarea aria-label="Message" className={cx(inputCls, "mt-1 min-h-56 font-normal")} value={body} onChange={(e) => setBody(e.target.value)} />
         </label>
         <p className="flex items-center gap-1.5 text-xs text-slate-600" data-testid="send-attachment"><Paperclip className="size-3.5" />
-          {target.attachment ? <>Attached: <b>{target.attachment}</b> (this job&apos;s resume). Your Drive resume link stays in the text.</> : "No resume PDF on this job: only the Drive link is included."}
+          {target.attachment ? <>Attached: <b>{target.attachment}</b> Your Drive resume link stays in the text.</> : "Attach a résumé PDF to this job before sending."}
         </p>
         {needsRisky && (
           <label className="flex items-start gap-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800 ring-1 ring-rose-200">
