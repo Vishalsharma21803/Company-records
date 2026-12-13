@@ -112,14 +112,31 @@ test("P6 daily limit of 40 is enforced by the server", async ({ page }) => {
   } finally { await sql.end(); }
 });
 
-test("P7 live sending needs OUTREACH_SEND_MODE=live, the live database and Gmail credentials", async () => {
+test("P7 live sending needs the dashboard switch, the live database and Gmail; a test database can never go live", async ({ page }) => {
   process.env.DB_SCHEMA = schema;   // the import below must never resolve to the live schema
-  const { sendMode } = await import("../src/lib/outreach");
+  const { sendMode, liveBlocker } = await import("../src/lib/outreach");
   const gmail = { GMAIL_ADDRESS: "a@b.c", GMAIL_APP_PASSWORD: "x" };
-  expect(sendMode({ OUTREACH_SEND_MODE: "live", ...gmail }, "public")).toBe("live");
-  expect(sendMode({ OUTREACH_SEND_MODE: "live", ...gmail }, schema)).toBe("capture");
-  expect(sendMode({ ...gmail }, "public")).toBe("capture");
-  expect(sendMode({ OUTREACH_SEND_MODE: "live" }, "public")).toBe("capture");
+  expect(sendMode(true, gmail, "public")).toBe("live");
+  expect(sendMode(false, gmail, "public")).toBe("capture");
+  expect(sendMode(true, gmail, schema)).toBe("capture");
+  expect(sendMode(true, {}, "public")).toBe("capture");
+  expect(sendMode(true, { ...gmail, OUTREACH_SEND_MODE: "off" }, "public")).toBe("capture");
+  expect(liveBlocker(gmail, schema)).toContain("test database");
+  // UI: turning on asks first; on a test database it stays in test mode and explains why
+  await login(page); await page.goto("/outreach");
+  await expect(page.getByTestId("live-toggle")).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByTestId("live-toggle")).toBeDisabled();
+  await expect(page.getByTestId("live-blocker")).toContainText("test database");
+  expect((await page.request.put("/api/outreach/settings", { data: { live: true } })).status()).toBe(400);   // no confirm
+  const on = await (await page.request.put("/api/outreach/settings", { data: { live: true, confirm: true } })).json();
+  expect(on.live_switch).toBe(true); expect(on.mode).toBe("capture");
+  await page.goto("/settings");
+  await expect(page.getByTestId("email-sending-settings").getByTestId("outreach-mode")).toContainText("test mode");
+  await expect(page.getByTestId("email-sending-settings").getByTestId("live-toggle")).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("email-sending-settings").getByTestId("live-toggle").click();
+  await expect(page.getByTestId("email-sending-settings").getByTestId("live-toggle")).toHaveAttribute("aria-checked", "false");
+  const sql = db();
+  try { const [{ n }] = await sql`select count(*)::int as n from outreach_emails where mode = 'live'`; expect(n).toBe(0); } finally { await sql.end(); }
 });
 
 test("P8 queue groups one person across jobs and releases backups after the first referral's follow-up date", async () => {

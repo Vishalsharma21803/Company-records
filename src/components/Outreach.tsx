@@ -5,9 +5,10 @@ import type { QueueItem, QueueState } from "@/lib/outreach";
 import { Shell } from "./Shell";
 import { AddJobModal } from "./AddJobModal";
 import { SendEmailDialog, type SendTarget } from "./SendEmailDialog";
+import { LiveSendingSwitch } from "./LiveSendingSwitch";
 import { Button, copyText, cx, fmtDate, inputCls, useToast } from "./ui-extra";
 
-type Queue = { items: QueueItem[]; mode: "live" | "capture"; cap: number; sent_today: number; today: string; counts: Record<QueueState, number> };
+type Queue = { items: QueueItem[]; mode: "live" | "capture"; live_switch: boolean; live_blocker: string | null; cap: number; sent_today: number; today: string; counts: Record<QueueState, number> };
 const TABS: [QueueState | "send", string][] = [["send", "To send"], ["followup", "Follow-up due"], ["waiting", "Waiting for reply"], ["queued", "Next in line"], ["done", "Replied / closed"]];
 const KIND: Record<string, string> = { recruiter: "Recruiter", hiring_manager: "Hiring manager", post_author: "Post author", referral: "Referral" };
 const STAGE: Record<string, string> = { ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening", interview: "Interview", blocked: "Couldn't apply" };
@@ -55,9 +56,7 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
               <b>{q.counts.to_send}</b> to send · <b>{q.counts.followup}</b> follow-ups due · emails today <b>{q.sent_today}/{q.cap}</b>
             </p>
           </div>
-          <span data-testid="outreach-mode" className={cx("rounded-full px-2.5 py-1 text-xs font-semibold ring-1", q.mode === "live" ? "bg-emerald-50 text-emerald-800 ring-emerald-200" : "bg-slate-100 text-slate-700 ring-slate-200")}>
-            {q.mode === "live" ? "Email sending: live (your Gmail)" : "Email sending: test mode (nothing is sent)"}
-          </span>
+          <LiveSendingSwitch compact initial={{ live_switch: q.live_switch, mode: q.mode, live_blocker: q.live_blocker }} onChange={(d) => setQ({ ...q, mode: d.mode, live_switch: d.live_switch, live_blocker: d.live_blocker })} />
         </header>
         <p className="text-xs text-slate-600">Email recruiters after you apply. Ask one referral per company at a time: the next person appears after 5 business days without a reply. LinkedIn messages are copied and sent by you.</p>
 
