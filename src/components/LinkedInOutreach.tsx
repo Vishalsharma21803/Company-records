@@ -6,24 +6,39 @@ import type { LinkedInItem, LinkedInStep } from "@/lib/outreach";
 import { Button, copyText, cx, fmtDate, inputCls, useToast } from "./ui-extra";
 
 const QUEUES = {
-  new: "To connect", invited: "Invitation pending", connected: "Ready to message",
-  asked: "Waiting for reply", followup: "Follow-up due", queued: "Next in line", done: "Replied / closed",
+  new: "To connect", invited: "Requests sent", connected: "Connected · ready to message",
+  asked: "Waiting for reply", followup: "Follow-up due", queued: "Backup referrals", done: "Replied / closed",
 } as const;
 type Queue = keyof typeof QUEUES;
+const CONTACT_TYPES = { all: "All contacts", hiring: "Hiring contacts", referral: "Referral contacts" } as const;
+type ContactType = keyof typeof CONTACT_TYPES;
+
+const HELP: Record<Queue, string> = {
+  new: "Open a profile, send the connection request on LinkedIn, then mark it sent here.",
+  invited: "Check the LinkedIn profile. If it shows 1st, mark the contact connected.",
+  connected: "Send your saved message on LinkedIn, then record it here.",
+  asked: "Your LinkedIn message is recorded. Mark the outcome here when you hear back.",
+  followup: "These contacts are due for a follow-up. Open their profile to continue the conversation.",
+  queued: "These are alternatives at companies with another suggested referral contact. You can open their profiles or record a request you already sent.",
+  done: "Review replies, successful referrals, and closed conversations.",
+};
 
 function queue(item: LinkedInItem): Queue {
-  if (item.state === "queued" || item.state === "followup" || item.state === "done") return item.state;
+  if (item.state === "followup" || item.state === "done") return item.state;
   const step = item.progress.step;
-  return step === "invited" || step === "connected" || step === "asked" ? step : "new";
+  if (step === "invited" || step === "connected" || step === "asked") return step;
+  return item.state === "queued" ? "queued" : "new";
 }
 
 export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; reload: () => Promise<void> }) {
   const toast = useToast();
   const [tab, setTab] = useState<Queue>("new");
+  const [contactType, setContactType] = useState<ContactType>("all");
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const groups = Object.groupBy(items, queue);
+  const matchesType = (item: LinkedInItem) => contactType === "all" || (item.kind === "referral" ? contactType === "referral" : contactType === "hiring");
+  const groups = Object.groupBy(items.filter(matchesType), queue);
   const term = search.trim().toLowerCase();
   const visible = (groups[tab] ?? []).filter(({ primary, jobs }) =>
     [primary.name, primary.company, ...jobs.map((job) => job.title)].some((text) => text.toLowerCase().includes(term)));
@@ -36,6 +51,8 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
       });
       if (!result.ok) throw new Error("Couldn’t update LinkedIn status");
       await reload();
+      setExpanded(null);
+      setTab(step === "replied" || step === "referred" || step === "no_reply" ? "done" : step);
       toast(label);
     } catch { toast("Couldn’t update LinkedIn status", false); }
     finally { setBusy(null); }
@@ -52,6 +69,14 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
         <p className="text-sm text-slate-600">Send invitations and messages on LinkedIn, then record what happened here.</p>
         <a className="text-sm font-medium text-indigo-700 hover:underline" href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="_blank" rel="noreferrer">LinkedIn sent invitations</a>
       </div>
+      <div role="group" aria-label="LinkedIn contact type" className="flex flex-wrap gap-1">
+        {(Object.keys(CONTACT_TYPES) as ContactType[]).map((type) => (
+          <Button key={type} size="sm" aria-pressed={contactType === type} variant={contactType === type ? "primary" : "secondary"}
+            onClick={() => { setContactType(type); setTab("new"); setExpanded(null); }}>
+            {CONTACT_TYPES[type]}
+          </Button>
+        ))}
+      </div>
       <div role="tablist" aria-label="LinkedIn queue" className="flex flex-wrap gap-1">
         {(Object.keys(QUEUES) as Queue[]).map((key) => (
           <button key={key} role="tab" aria-selected={tab === key}
@@ -61,6 +86,7 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
           </button>
         ))}
       </div>
+      <p className="text-xs text-slate-600">{HELP[tab]}</p>
       <label className="relative block sm:max-w-md"><Search className="absolute left-2.5 top-2.5 size-4 text-slate-400" />
         <input aria-label="Search LinkedIn contacts" placeholder="Search person, company or job" className={cx(inputCls, "pl-8")} value={search} onChange={(e) => setSearch(e.target.value)} />
       </label>
@@ -73,6 +99,7 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
           const message = p.linkedin_message || (!p.email ? p.message : null);
           const isReferral = item.kind === "referral";
           const detailsOpen = expanded === item.key;
+          const canLogInvite = tab === "new" || tab === "queued";
           const markAsked = () => mark(item, "asked", isReferral ? "Referral ask recorded" : "LinkedIn message recorded");
           const nextStep = progress.step === "referred" ? "Referred" : progress.step === "replied" ? "Replied" : progress.step === "no_reply" ? "No reply" : null;
           return (
@@ -86,32 +113,28 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
                   </p>
                   <p className="text-sm text-slate-600">{[p.title, p.company].filter(Boolean).join(" · ")}</p>
                   <p className="text-xs text-slate-500">{[...new Set(item.jobs.map((job) => job.title))].join(" · ")}</p>
-                  {tab === "queued" && <p className="text-xs text-indigo-700">After {item.heldBy}{item.heldUntil ? ` · follow-up due ${fmtDate(item.heldUntil)}` : ""}</p>}
+                  {tab === "queued" && <p className="text-xs text-indigo-700">Suggested first contact: {item.heldBy}{item.heldUntil ? ` · follow-up due ${fmtDate(item.heldUntil)}` : ""}</p>}
                   {progress.step === "invited" && <p className="text-xs text-slate-500">Invitation sent {fmtDate(progress.changed_at)}</p>}
                   {progress.connected_at && <p className="text-xs text-emerald-700">Connected {fmtDate(progress.connected_at)}</p>}
                   {progress.step === "asked" && <p className="text-xs text-slate-500">{isReferral ? "Referral asked" : "Message sent"} {fmtDate(progress.changed_at)}{progress.followup_at ? ` · follow up ${fmtDate(progress.followup_at)}` : ""}</p>}
                   {nextStep && <p className="text-xs font-semibold text-slate-700">{nextStep}</p>}
                 </div>
                 <div className="flex flex-wrap items-start gap-1.5">
-                  {tab === "new" && <>
-                    <a className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white"
-                      href={p.linkedin_url!} target="_blank" rel="noreferrer"
-                      onClick={() => { if (note && note.length <= 200) void copy(note, "Connection note copied"); }}>
-                      <ArrowUpRight className="size-3.5" />{note && note.length <= 200 ? "Copy note & open LinkedIn" : "Open LinkedIn"}
-                    </a>
-                    <Button size="sm" disabled={disabled} onClick={() => mark(item, "invited", "Invitation marked sent")}>Mark invitation sent</Button>
+                  <a className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white"
+                    href={p.linkedin_url!} target="_blank" rel="noreferrer">
+                    <ArrowUpRight className="size-3.5" />Open LinkedIn profile
+                  </a>
+                  {canLogInvite && <>
+                    {note && note.length <= 200 && <Button size="sm" onClick={() => copy(note, "Connection note copied")}>Copy connection note</Button>}
+                    <Button size="sm" disabled={disabled} onClick={() => mark(item, "invited", "Connection request recorded")}>Mark request sent</Button>
                     <Button size="sm" variant="ghost" disabled={disabled} onClick={() => mark(item, "connected", "Connection recorded")}>Already connected</Button>
                   </>}
                   {tab === "invited" && <>
-                    <a href={p.linkedin_url!} target="_blank" rel="noreferrer" className="rounded-lg px-2 py-1.5 text-xs font-semibold text-indigo-700 hover:underline">Check profile</a>
-                    <Button size="sm" variant="primary" disabled={disabled} onClick={() => mark(item, "connected", "Connection accepted")}>Mark accepted</Button>
-                    <Button size="sm" variant="ghost" disabled={disabled} onClick={() => mark(item, "no_reply", "Closed with no response")}>Close invitation</Button>
+                    <Button size="sm" variant="primary" disabled={disabled} onClick={() => mark(item, "connected", "Connection accepted")}>Mark connected</Button>
+                    <Button size="sm" variant="ghost" disabled={disabled} onClick={() => mark(item, "no_reply", "Closed with no response")}>Close request</Button>
                   </>}
                   {tab === "connected" && <>
-                    {message && <a className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white"
-                      href={p.linkedin_url!} target="_blank" rel="noreferrer" onClick={() => void copy(message, "LinkedIn message copied")}>
-                      <ArrowUpRight className="size-3.5" />Copy message & open LinkedIn
-                    </a>}
+                    {message && <Button size="sm" onClick={() => copy(message, "LinkedIn message copied")}>{isReferral ? "Copy referral message" : "Copy DM"}</Button>}
                     <Button size="sm" disabled={disabled} onClick={markAsked}>{isReferral ? "Mark referral asked" : "Mark DM sent"}</Button>
                   </>}
                   {(tab === "asked" || tab === "followup") && <>
@@ -121,7 +144,7 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
                   </>}
                   {tab === "done" && nextStep === "Replied" && isReferral && <Button size="sm" disabled={disabled} onClick={() => mark(item, "referred", "Referral recorded")}>Mark referred</Button>}
                   {tab === "done" && <Button size="sm" variant="ghost" disabled={disabled} onClick={() => mark(item, progress.connected_at ? "connected" : "new", "Contact reopened")}>Reopen</Button>}
-                  <button type="button" aria-expanded={detailsOpen} aria-label="Show LinkedIn drafts" onClick={() => setExpanded(detailsOpen ? null : item.key)}
+                  <button type="button" aria-expanded={detailsOpen} aria-label="Show drafts and details" onClick={() => setExpanded(detailsOpen ? null : item.key)}
                     className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"><ChevronDown className={cx("size-4", detailsOpen && "rotate-180")} /></button>
                 </div>
               </div>
@@ -140,7 +163,6 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
                   {tab === "new" && <Button size="sm" variant="ghost" disabled={disabled} onClick={markAsked}>Record message sent via Open Profile</Button>}
                 </div>}
                 <div className="flex gap-4 text-xs font-semibold text-indigo-700">
-                  <a href={p.linkedin_url!} target="_blank" rel="noreferrer">LinkedIn profile</a>
                   {p.job_url && <a href={p.job_url} target="_blank" rel="noreferrer">Job listing</a>}
                 </div>
               </div>}
