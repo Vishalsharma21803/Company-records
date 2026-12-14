@@ -55,14 +55,24 @@ export type QueueItem = {
   heldBy?: string; heldUntil?: string | null; outcome?: string;
 };
 
+function linkedInSlug(url: string | null) {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" || !/(^|\.)linkedin\.com$/i.test(parsed.hostname)) return null;
+    const slug = parsed.pathname.match(/^\/in\/([^/]+)\/?$/i)?.[1];
+    return slug ? decodeURIComponent(slug).toLowerCase() : null;
+  } catch { return null; }
+}
+
 const personKey = (r: QueueRow) => {
-  const slug = r.linkedin_url?.toLowerCase().match(/linkedin\.com\/in\/([^/?#]+)/)?.[1];
-  return slug ? `in:${decodeURIComponent(slug)}` : r.email?.toLowerCase() || r.name.trim().toLowerCase();
+  const slug = linkedInSlug(r.linkedin_url);
+  return slug ? `in:${slug}` : r.email?.toLowerCase() || r.name.trim().toLowerCase();
 };
 const STATUS_RANK: Record<string, number> = { referred: 5, replied: 4, sent: 3, no_reply: 2, to_contact: 1 };
 
 /** Group contacts per person per company, work out what's next, and allow one referral per company at a time. Pure: unit-testable. */
-export function buildQueue(rows: QueueRow[], today = istToday()): QueueItem[] {
+export function buildQueue(rows: QueueRow[], today = istToday(), inProgress = new Set<string>()): QueueItem[] {
   const groups = new Map<string, QueueRow[]>();
   for (const r of rows) {
     const k = `${r.company_id}|${r.kind === "referral" ? "ref" : "hire"}|${personKey(r)}`;
@@ -87,7 +97,7 @@ export function buildQueue(rows: QueueRow[], today = istToday()): QueueItem[] {
   for (const list of byCompany.values()) {
     const out = list.find((i) => i.state === "waiting");
     const pending = list.filter((i) => i.state === "to_send")
-      .sort((a, b) => Number(!!b.primary.is_alumni) - Number(!!a.primary.is_alumni) || a.primary.created_at.localeCompare(b.primary.created_at));
+      .sort((a, b) => Number(inProgress.has(personKey(b.primary))) - Number(inProgress.has(personKey(a.primary))) || Number(!!b.primary.is_alumni) - Number(!!a.primary.is_alumni) || a.primary.created_at.localeCompare(b.primary.created_at));
     pending.forEach((p, idx) => {
       if (out) { p.state = "queued"; p.heldBy = out.primary.name; p.heldUntil = out.primary.followup_at; }
       else if (idx > 0) { p.state = "queued"; p.heldBy = pending[0].primary.name; p.heldUntil = null; }
@@ -96,6 +106,55 @@ export function buildQueue(rows: QueueRow[], today = istToday()): QueueItem[] {
   const order: Record<QueueState, number> = { followup: 0, to_send: 1, waiting: 2, queued: 3, done: 4 };
   return items.sort((a, b) => order[a.state] - order[b.state] || (a.kind === "referral" ? 1 : 0) - (b.kind === "referral" ? 1 : 0)
     || String(b.primary.applied_at ?? "").localeCompare(String(a.primary.applied_at ?? "")) || a.primary.company.localeCompare(b.primary.company));
+}
+
+export const LINKEDIN_STEPS = ["new", "invited", "connected", "asked", "replied", "referred", "no_reply"] as const;
+export type LinkedInStep = (typeof LINKEDIN_STEPS)[number];
+type LinkedInProgress = { step: LinkedInStep; changed_at: string; connected_at?: string; followup_at?: string };
+export type LinkedInItem = QueueItem & { progress: LinkedInProgress };
+const LINKEDIN_PREFIX = "outreach_linkedin:";
+
+function priorLinkedIn(row: QueueRow): LinkedInProgress {
+  // Older referral and LinkedIn-only records already have a known message status.
+  const legacy = row.kind === "referral" || !row.email;
+  const status = legacy ? row.status : "to_contact";
+  const step = status === "sent" ? "asked" : status === "replied" || status === "referred" || status === "no_reply" ? status : "new";
+  return { step, changed_at: row.sent_at ?? row.created_at, followup_at: legacy ? row.followup_at ?? undefined : undefined };
+}
+
+export function buildLinkedInQueue(rows: QueueRow[], saved: Map<string, LinkedInProgress>, today = istToday()): LinkedInItem[] {
+  const active = new Set<string>();
+  const contacts = rows.filter((row) => linkedInSlug(row.linkedin_url)).map((row) => {
+    const slug = linkedInSlug(row.linkedin_url)!;
+    const progress = saved.get(slug) ?? priorLinkedIn(row);
+    if (progress.step === "invited" || progress.step === "connected") active.add(personKey(row));
+    const status = progress.step === "asked" ? "sent" :
+      progress.step === "replied" || progress.step === "referred" || progress.step === "no_reply" ? progress.step : "to_contact";
+    return { ...row, status, followup_at: progress.followup_at ?? null, followup_email_at: null };
+  });
+  return buildQueue(contacts, today, active).map((item) => ({
+    ...item, progress: saved.get(linkedInSlug(item.primary.linkedin_url)!) ?? priorLinkedIn(item.primary),
+  }));
+}
+
+export async function setLinkedInProgress(id: string, step: LinkedInStep) {
+  const [contact] = await sql`select r.linkedin_url, r.kind from referrals r join jobs j on j.id = r.job_id
+    where r.id = ${id} and not j.archived`;
+  const slug = linkedInSlug(contact?.linkedin_url as string | null);
+  if (!slug || (step === "referred" && contact.kind !== "referral")) return false;
+  const now = new Date().toISOString();
+  const value: LinkedInProgress = {
+    step, changed_at: now,
+    ...(step === "connected" ? { connected_at: now } : {}),
+    ...(step === "asked" ? { followup_at: followUpDate() } : {}),
+  };
+  const key = LINKEDIN_PREFIX + slug;
+  await sql`insert into app_settings(key,value) values (${key}, ${sql.json(value)})
+    on conflict (key) do update set value =
+      case when ${step} in ('new','invited') then excluded.value
+      else (app_settings.value - 'followup_at') || excluded.value end,
+      updated_at = now()`;
+  return true;
 }
 
 /** Resolve the same PDF for the confirmation preview and the send endpoint. */
@@ -140,9 +199,12 @@ export async function getQueue() {
   const on = await liveSwitch();
   const mode = sendMode(on);
   const rows = await queueRows();
-  const items = buildQueue(rows);
+  const linkedinRows = await sql`select key, value from app_settings where starts_with(key, ${LINKEDIN_PREFIX})`;
+  const progress = new Map(linkedinRows.map((row) => [String(row.key).slice(LINKEDIN_PREFIX.length), row.value as LinkedInProgress]));
+  const linkedin = buildLinkedInQueue(rows, progress);
+  const items = buildQueue(rows.filter((row) => row.kind !== "referral" && !!row.email));
   const count = (s: QueueState) => items.filter((i) => i.state === s).length;
-  return { items, mode, live_switch: on, live_blocker: liveBlocker(), cap: DAILY_CAP, sent_today: await sentToday(mode), today: istToday(),
+  return { items, linkedin, mode, live_switch: on, live_blocker: liveBlocker(), cap: DAILY_CAP, sent_today: await sentToday(mode), today: istToday(),
     counts: { to_send: count("to_send"), followup: count("followup"), waiting: count("waiting"), queued: count("queued"), done: count("done") } };
 }
 

@@ -1,15 +1,16 @@
 "use client";
 import { useMemo, useState } from "react";
-import { Check, ChevronDown, Clock, Copy, ExternalLink, Mail, Search, Send, UserRound } from "lucide-react";
-import type { QueueItem, QueueState } from "@/lib/outreach";
+import { Check, ChevronDown, ExternalLink, Mail, Search, Send, UserRound, UsersRound } from "lucide-react";
+import type { LinkedInItem, QueueItem, QueueState } from "@/lib/outreach";
 import { Shell } from "./Shell";
 import { AddJobModal } from "./AddJobModal";
 import { SendEmailDialog, type SendTarget } from "./SendEmailDialog";
+import { LinkedInOutreach } from "./LinkedInOutreach";
 import { LiveSendingSwitch } from "./LiveSendingSwitch";
-import { Button, copyText, cx, fmtDate, inputCls, useToast } from "./ui-extra";
+import { Button, cx, fmtDate, inputCls, useToast } from "./ui-extra";
 
-type Queue = { items: QueueItem[]; mode: "live" | "capture"; live_switch: boolean; live_blocker: string | null; cap: number; sent_today: number; today: string; counts: Record<QueueState, number> };
-const TABS: [QueueState | "send", string][] = [["send", "To send"], ["followup", "Follow-up due"], ["waiting", "Waiting for reply"], ["queued", "Next in line"], ["done", "Replied / closed"]];
+type Queue = { items: QueueItem[]; linkedin: LinkedInItem[]; mode: "live" | "capture"; live_switch: boolean; live_blocker: string | null; cap: number; sent_today: number; today: string; counts: Record<QueueState, number> };
+const TABS: [QueueState | "send", string][] = [["send", "To send"], ["followup", "Follow-up due"], ["waiting", "Waiting for reply"], ["done", "Replied / closed"]];
 const KIND: Record<string, string> = { recruiter: "Recruiter", hiring_manager: "Hiring manager", post_author: "Post author", referral: "Referral" };
 const STAGE: Record<string, string> = { ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening", interview: "Interview", blocked: "Couldn't apply" };
 const OUTCOME: Record<string, string> = { replied: "Replied", referred: "Referred", no_reply: "No reply" };
@@ -25,7 +26,7 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
   const [q, setQ] = useState(initial);
   const [tab, setTab] = useState<QueueState | "send">("send");
   const [stage, setStage] = useState("all");
-  const [type, setType] = useState("all");
+  const [channel, setChannel] = useState<"email" | "linkedin">("email");
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [sending, setSending] = useState<SendTarget | null>(null);
@@ -39,11 +40,10 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
   const shown = useMemo(() => q.items.filter((i) => {
     const inTab = tab === "send" ? i.state === "to_send" : i.state === tab;
     const st = stage === "all" || i.jobs.some((j) => j.stage === stage);
-    const ty = type === "all" || (type === "referral" ? i.kind === "referral" : i.kind !== "referral");
     const s = search.trim().toLowerCase();
     const se = !s || `${i.primary.name} ${i.primary.company} ${i.primary.job_title}`.toLowerCase().includes(s);
-    return inTab && st && ty && se;
-  }), [q, tab, stage, type, search]);
+    return inTab && st && se;
+  }), [q, tab, stage, search]);
   const count = (t: QueueState | "send") => (t === "send" ? q.counts.to_send : q.counts[t]);
 
   return (
@@ -52,15 +52,18 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
         <header className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 pb-3">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight">Outreach</h1>
-            <p className="text-sm text-slate-600" data-testid="outreach-counter">
+            {channel === "email" && <p className="text-sm text-slate-600" data-testid="outreach-counter">
               <b>{q.counts.to_send}</b> to send · <b>{q.counts.followup}</b> follow-ups due · emails today <b>{q.sent_today}/{q.cap}</b>
-            </p>
+            </p>}
           </div>
-          <LiveSendingSwitch compact initial={{ live_switch: q.live_switch, mode: q.mode, live_blocker: q.live_blocker }} onChange={(d) => setQ({ ...q, mode: d.mode, live_switch: d.live_switch, live_blocker: d.live_blocker })} />
+          {channel === "email" && <LiveSendingSwitch compact initial={{ live_switch: q.live_switch, mode: q.mode, live_blocker: q.live_blocker }} onChange={(d) => setQ({ ...q, mode: d.mode, live_switch: d.live_switch, live_blocker: d.live_blocker })} />}
         </header>
-        <p className="text-xs text-slate-600">Email recruiters after you apply. Ask one referral per company at a time: the next person appears after 5 business days without a reply. LinkedIn messages are copied and sent by you.</p>
-
-        <div role="tablist" aria-label="Outreach queue" className="flex gap-1 overflow-x-auto scrollbar-thin">
+        <div role="group" aria-label="Outreach channel" className="inline-flex gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+          <Button size="sm" variant={channel === "email" ? "primary" : "ghost"} aria-pressed={channel === "email"} onClick={() => setChannel("email")}><Mail className="size-4" />Email</Button>
+          <Button size="sm" variant={channel === "linkedin" ? "primary" : "ghost"} aria-pressed={channel === "linkedin"} onClick={() => setChannel("linkedin")}><UsersRound className="size-4" />LinkedIn</Button>
+        </div>
+        {channel === "linkedin" ? <LinkedInOutreach items={q.linkedin} reload={reload} /> : <section aria-label="Email outreach" className="space-y-4">
+        <div role="tablist" aria-label="Email queue" className="flex gap-1 overflow-x-auto scrollbar-thin">
           {TABS.map(([k, l]) => (
             <button key={k} role="tab" aria-selected={tab === k} data-testid={`tab-${k}`} onClick={() => { setTab(k); setOpen(null); }}
               className={cx("shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium", tab === k ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100")}>
@@ -74,18 +77,14 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
           <select aria-label="Job stage" className={cx(inputCls, "w-auto")} value={stage} onChange={(e) => setStage(e.target.value)}>
             <option value="all">All stages</option>{Object.entries(STAGE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
-          <select aria-label="Contact type" className={cx(inputCls, "w-auto")} value={type} onChange={(e) => setType(e.target.value)}>
-            <option value="all">All contacts</option><option value="hiring">Hiring contacts</option><option value="referral">Referrals</option>
-          </select>
         </div>
 
         <ul className="space-y-2" data-testid="outreach-list">
           {!shown.length && <li className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">Nothing here.</li>}
           {shown.map((i) => {
-            const p = i.primary; const isOpen = open === i.key; const hiring = i.kind !== "referral";
-            const li = p.linkedin_message || (!p.email ? p.message : null);
-            const canEmailFirst = hiring && !!p.email && i.state === "to_send" && !p.job_emailed_by;
-            const canFollowup = hiring && !!p.email && i.state === "followup" && !!p.first_email_at;
+            const p = i.primary; const isOpen = open === i.key;
+            const canEmailFirst = !!p.email && i.state === "to_send" && !p.job_emailed_by;
+            const canFollowup = !!p.email && i.state === "followup" && !!p.first_email_at;
             return (
               <li key={i.key} className="rounded-xl border border-slate-200 bg-white p-3" data-testid="outreach-item" data-state={i.state} data-kind={i.kind}>
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -99,22 +98,17 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
                     <p className="text-xs text-slate-500">{p.title ? `${p.title} · ` : ""}<b className="text-slate-700">{p.company}</b></p>
                     <p className="mt-0.5 text-xs text-slate-600" data-testid="item-jobs">{i.jobs.map((j, n) => <span key={j.id}>{n > 0 && " · "}{j.title} <span className="text-slate-400">({STAGE[j.stage] ?? j.stage})</span></span>)}</p>
                     {p.hook && <p className="mt-0.5 text-xs text-slate-500">Personalised on: {p.hook}</p>}
-                    {i.state === "queued" && <p className="mt-1 text-xs font-medium text-indigo-700" data-testid="queued-note"><Clock className="mr-1 inline size-3.5" />After {i.heldBy}{i.heldUntil ? ` (follow-up due ${fmtDate(i.heldUntil)})` : ""}: one referral per company at a time.</p>}
                     {i.state === "waiting" && p.followup_at && <p className="mt-1 text-xs text-slate-500">Sent {p.sent_at ? fmtDate(p.sent_at) : ""} · follow up {fmtDate(p.followup_at)}</p>}
-                    {p.job_emailed_by && hiring && i.state === "to_send" && <p className="mt-1 text-xs text-slate-500" data-testid="job-emailed">Already emailed {p.job_emailed_by} about this job.</p>}
+                    {p.job_emailed_by && i.state === "to_send" && <p className="mt-1 text-xs text-slate-500" data-testid="job-emailed">Already emailed {p.job_emailed_by} about this job.</p>}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {canEmailFirst && <Button size="sm" variant="primary" data-testid="send-email" onClick={() => setSending({ referral_id: p.id, kind: "first", name: p.name, email: p.email!, email_status: p.email_status,
                       subject: p.subject || `Application for ${p.job_title} – Vishal Sharma`, body: p.message || "", attachment: p.resume_filename, company: p.company, job_title: p.job_title })}><Mail className="size-3.5" />Send email</Button>}
                     {canFollowup && <Button size="sm" variant="primary" data-testid="send-followup" onClick={() => setSending({ referral_id: p.id, kind: "followup", name: p.name, email: p.email!, email_status: p.email_status,
                       subject: `Re: ${p.subject || `Application for ${p.job_title}`}`, body: followupBody(i, resumeLink), attachment: p.resume_filename, company: p.company, job_title: p.job_title })}><Mail className="size-3.5" />Send follow-up</Button>}
-                    {li && i.state !== "done" && i.state !== "queued" && <Button size="sm" variant={canEmailFirst ? "secondary" : "primary"} data-testid="copy-open-linkedin" onClick={async () => {
-                      const ok = await copyText(li); if (p.linkedin_url) window.open(p.linkedin_url, "_blank", "noopener,noreferrer");
-                      toast(ok ? "Message copied · paste it in LinkedIn" : "Couldn't copy", ok); }}><Copy className="size-3.5" />Copy & open LinkedIn</Button>}
                     {i.state === "to_send" && <Button size="sm" data-testid="mark-sent" onClick={() => setStatus(i.ids, "sent", `Marked sent to ${p.name} · follow-up in 5 business days`)}><Check className="size-3.5" />Mark sent</Button>}
                     {(i.state === "waiting" || i.state === "followup") && <>
                       <Button size="sm" data-testid="mark-replied" onClick={() => setStatus(i.ids, "replied", `${p.name} replied`)}>Replied</Button>
-                      {i.kind === "referral" && <Button size="sm" onClick={() => setStatus(i.ids, "referred", `${p.name} referred you`)}>Referred</Button>}
                       <Button size="sm" variant="ghost" data-testid="mark-no-reply" onClick={() => setStatus(i.ids, "no_reply", `Closed: no reply from ${p.name}`)}>No reply</Button>
                     </>}
                     {i.state === "done" && <Button size="sm" variant="ghost" onClick={() => setStatus(i.ids, "to_contact", "Moved back to To send")}>Reopen</Button>}
@@ -124,12 +118,8 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
                 {isOpen && (
                   <div className="mt-2 space-y-2 border-t border-slate-100 pt-2 text-sm" data-testid="item-detail">
                     {(p.evidence || p.reason) && <p className="text-xs italic text-slate-500">{p.evidence || p.reason}</p>}
-                    {li && <div className="rounded-lg bg-slate-50 px-3 py-2"><p className="text-[11px] font-semibold uppercase text-slate-500">LinkedIn message</p><p className="whitespace-pre-wrap" data-testid="item-linkedin">{li}</p></div>}
-                    {p.connect_note && <div className="rounded-lg bg-slate-50 px-3 py-2"><p className="text-[11px] font-semibold uppercase text-slate-500">Connection note · {p.connect_note.length}/300</p><p>{p.connect_note}</p>
-                      <Button size="sm" className="mt-1" onClick={async () => toast((await copyText(p.connect_note!)) ? "Note copied" : "Couldn't copy")}><Copy className="size-3.5" />Copy note</Button></div>}
                     {p.email && p.message && <div className="rounded-lg bg-slate-50 px-3 py-2"><p className="text-[11px] font-semibold uppercase text-slate-500">Email to {p.email} · {p.email_status ?? "unverified"}</p><p className="whitespace-pre-wrap">{p.message}</p></div>}
                     <div className="flex flex-wrap gap-3 text-xs">
-                      {p.linkedin_url && <a href={p.linkedin_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[#0a66c2] hover:underline">LinkedIn profile<ExternalLink className="size-3" /></a>}
                       {p.job_url && <a href={p.job_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-indigo-700 hover:underline">Job listing<ExternalLink className="size-3" /></a>}
                       {p.first_email_at && <span className="inline-flex items-center gap-1 text-slate-500"><Send className="size-3" />Emailed {fmtDate(p.first_email_at)}</span>}
                     </div>
@@ -139,6 +129,7 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
             );
           })}
         </ul>
+        </section>}
       </div>
       {sending && <SendEmailDialog target={sending} mode={q.mode} sentToday={q.sent_today} cap={q.cap} onClose={() => setSending(null)} onSent={() => reload()} />}
       {adding && <AddJobModal onClose={() => setAdding(false)} onAdded={() => setAdding(false)} />}
