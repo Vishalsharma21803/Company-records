@@ -98,16 +98,39 @@ export function buildQueue(rows: QueueRow[], today = istToday()): QueueItem[] {
     || String(b.primary.applied_at ?? "").localeCompare(String(a.primary.applied_at ?? "")) || a.primary.company.localeCompare(b.primary.company));
 }
 
+/** Resolve the same PDF for the confirmation preview and the send endpoint. */
+function outreachResume(jobId: string | ReturnType<typeof sql>) {
+  return sql`
+    select id, filename, pdf
+    from (
+      (select id, filename, pdf, 0 as priority
+       from resumes
+       where job_id = ${jobId} and is_current and substring(pdf for 5) = convert_to('%PDF-', 'UTF8')
+       order by (label ilike 'Tailored%') desc, created_at desc, id
+       limit 1)
+      union all
+      (select id, filename, pdf, 1
+       from resumes
+       where job_id is null and label = 'Original outreach resume' and is_current
+         and substring(pdf for 5) = convert_to('%PDF-', 'UTF8')
+       order by created_at desc, id
+       limit 1)
+    ) as available
+    order by priority
+    limit 1`;
+}
+
 export async function queueRows(): Promise<QueueRow[]> {
   const rows = await sql`
     select r.id, r.job_id, r.kind, r.name, r.title, r.linkedin_url, r.email, r.email_status, r.evidence, r.reason, r.hook, r.is_alumni, r.status,
       r.sent_at, to_char(r.followup_at, 'YYYY-MM-DD') as followup_at, r.message, r.subject, r.linkedin_message, r.connect_note, r.created_at::text as created_at,
       c.name as company, c.id as company_id, j.title as job_title, j.stage, j.applied_at::text as applied_at, coalesce(j.apply_url, j.url) as job_url,
-      (select rs.filename from resumes rs where rs.job_id = j.id and rs.is_current order by (rs.label ilike 'Tailored%') desc, rs.created_at desc limit 1) as resume_filename,
+      attachment.filename as resume_filename,
       (select e.sent_at::text from outreach_emails e where e.referral_id = r.id and e.kind = 'first' and e.status = 'sent' limit 1) as first_email_at,
       (select e.sent_at::text from outreach_emails e where e.referral_id = r.id and e.kind = 'followup' and e.status = 'sent' limit 1) as followup_email_at,
       (select r2.name from outreach_emails e join referrals r2 on r2.id = e.referral_id where e.job_id = j.id and e.kind = 'first' and e.status in ('sending','sent') limit 1) as job_emailed_by
     from referrals r join jobs j on j.id = r.job_id join companies c on c.id = j.company_id
+    left join lateral (${outreachResume(sql`j.id`)}) attachment on true
     where not j.archived and j.stage in ('ready','tailoring','applied','screening','interview','blocked')
     order by r.created_at`;
   return rows.map((r) => { const o = { ...r } as Record<string, unknown>; for (const k of Object.keys(o)) if (o[k] instanceof Date) o[k] = (o[k] as Date).toISOString(); return o as unknown as QueueRow; });
@@ -174,14 +197,15 @@ export async function sendOutreachEmail(input: { referral_id: string; kind: "fir
   const profile = await getProfile();
   const link = profile.resume_link?.trim() || "";
   const text = link && !body.includes(link) ? `${body}\n\nResume: ${link}` : body;
-  const [resume] = await sql`select id, filename, pdf from resumes where job_id = ${r.job_id} and is_current order by (label ilike 'Tailored%') desc, created_at desc limit 1`;
+  const [resume] = await sql`select id, filename, pdf from (${outreachResume(String(r.job_id))}) as attachment`;
+  if (!resume?.pdf) throw new SendError("Attach a résumé PDF to this job before sending.", 409, "missing_resume");
   const [prev] = input.kind === "followup" ? await sql`select message_id from outreach_emails where referral_id = ${r.id} and kind = 'first' and status = 'sent'` : [];
 
   // Reserve the slot first: the unique index makes a double click or retry fail here, before anything is sent.
   let row;
   try {
     [row] = await sql`insert into outreach_emails (referral_id, job_id, kind, mode, to_addr, subject, body, resume_id, attachment_filename)
-      values (${r.id}, ${r.job_id}, ${input.kind}, ${mode}, ${r.email}, ${subject}, ${text}, ${resume?.id ?? null}, ${resume?.filename ?? null}) returning id`;
+      values (${r.id}, ${r.job_id}, ${input.kind}, ${mode}, ${r.email}, ${subject}, ${text}, ${resume.id}, ${resume.filename}) returning id`;
   } catch (e) {
     if ((e as { code?: string }).code === "23505") throw new SendError(input.kind === "first" ? "This contact was already emailed." : "The follow-up was already sent.", 409, "duplicate");
     throw e;
@@ -193,7 +217,7 @@ export async function sendOutreachEmail(input: { referral_id: string; kind: "fir
       const send = opts.transport ?? ((await currentMode()) === "live" ? await gmailTransport() : null);
       if (!send) throw new Error("live sending is not enabled on this server");
       const res = await send({ from: `"${profile.full_name || "Vishal Sharma"}" <${process.env.GMAIL_ADDRESS}>`, to: r.email, subject, text,
-        attachments: resume ? [{ filename: resume.filename, content: Buffer.from(resume.pdf as Buffer), contentType: "application/pdf" }] : [],
+        attachments: [{ filename: resume.filename, content: Buffer.from(resume.pdf as Buffer), contentType: "application/pdf" }],
         ...(prev?.message_id ? { inReplyTo: prev.message_id, references: prev.message_id } : {}) });
       messageId = res.messageId;
     } catch (e) {
@@ -209,8 +233,8 @@ export async function sendOutreachEmail(input: { referral_id: string; kind: "fir
   } else {
     await sql`update referrals set followup_at = null where id = ${r.id}`;
   }
-  await logEvent(r.job_id, "outreach_email", { name: r.name, kind: input.kind, mode, to: r.email, attachment: resume?.filename ?? null });
-  return { ok: true, mode, sent_today: await sentToday(mode), cap: DAILY_CAP, attachment: resume?.filename ?? null };
+  await logEvent(r.job_id, "outreach_email", { name: r.name, kind: input.kind, mode, to: r.email, attachment: resume.filename });
+  return { ok: true, mode, sent_today: await sentToday(mode), cap: DAILY_CAP, attachment: resume.filename };
 }
 
 export async function setStatuses(ids: string[], status: "to_contact" | "sent" | "replied" | "referred" | "no_reply") {

@@ -162,3 +162,36 @@ test("P8 queue groups one person across jobs and releases backups after the firs
   expect(q2.find((i) => i.primary.name === "Amy")!.state).toBe("followup");
   expect(q2.find((i) => i.primary.name === "Raj")!.state).toBe("to_send");
 });
+
+test("P9 a job without a PDF uses the approved original and refuses to send when it is unavailable", async ({ page }) => {
+  await login(page);
+  const sql = db();
+  try {
+    const [job] = await sql`insert into jobs(company_id, title, stage, url)
+      select company_id, 'Outreach PDF test role', 'applied', 'https://jobs.example/outreach-pdf-test' from jobs limit 1 returning id`;
+    const [contact] = await sql`insert into referrals(job_id, kind, name, email, email_status, message)
+      values (${job.id}, 'recruiter', 'Attachment Test', 'attachment@example.com', 'verified', 'Here is my résumé.') returning id`;
+    const request = { referral_id: contact.id, kind: "first", subject: "Job application", body: "Here is my résumé.", confirm: true };
+    await sql`update resumes set is_current = false where job_id is null and label = 'Original outreach resume'`;
+    try {
+      await page.goto("/outreach");
+      await item(page, "Attachment Test").getByTestId("send-email").click();
+      await expect(page.getByTestId("send-now")).toBeDisabled();
+      const missing = await page.request.post("/api/outreach/send", { data: request });
+      expect(missing.status()).toBe(409);
+      expect((await missing.json()).code).toBe("missing_resume");
+      const [log] = await sql`select count(*)::int as count from outreach_emails where referral_id = ${contact.id}`;
+      expect(log.count).toBe(0);
+    } finally {
+      await sql`update resumes set is_current = true where job_id is null and label = 'Original outreach resume'`;
+    }
+    await page.goto("/outreach");
+    await item(page, "Attachment Test").getByTestId("send-email").click();
+    await expect(page.getByTestId("send-attachment")).toContainText("vishal_sharma_resume.pdf");
+    await page.getByTestId("send-now").click();
+    await expect(page.getByRole("status").filter({ hasText: "Test mode: email recorded, not sent" })).toBeVisible();
+    const [logged] = await sql`select e.attachment_filename, r.label, substring(r.pdf for 5) = convert_to('%PDF-', 'UTF8') as is_pdf
+      from outreach_emails e join resumes r on r.id=e.resume_id where e.referral_id=${contact.id}`;
+    expect(logged).toMatchObject({ attachment_filename: "vishal_sharma_resume.pdf", label: "Original outreach resume", is_pdf: true });
+  } finally { await sql.end(); }
+});
