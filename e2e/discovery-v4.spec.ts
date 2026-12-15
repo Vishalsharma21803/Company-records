@@ -122,7 +122,7 @@ test("V5 Sources page: daily target, scorecard with cost per verified fit, outre
   await expect(ats).toContainText("free");
   await expect(ats).toContainText("1");            // Bain is a verified fit from the watchlist
   expect(api.spend.month).toBeGreaterThanOrEqual(0.0475);
-  await expect(page.getByTestId("spend-accounts")).toContainText("Company Treg");
+  await expect(page.getByTestId("spend-accounts")).toContainText("New Treg ID");
   await expect(page.getByTestId("spend-accounts")).toContainText("Personal Treg");
   await expect(page.getByTestId("spend-unknown")).toContainText("no charge reported");
   await expect(page.getByTestId("runs-list")).toContainText("with expansion pass");

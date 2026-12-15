@@ -16,7 +16,7 @@ test("desktop sidebar and job header work at phone width", async ({ page }) => {
   const search = page.getByRole("searchbox", { name: "Search sources" });
   await search.fill("Naukri");
   const source = page.getByRole("list", { name: "Source activity" }).getByRole("listitem");
-  await expect(source).toContainText("Company Treg");   // Treg is the default provider (Settings -> Job scraping)
+  await expect(source).toContainText("New Treg ID");   // Treg is the default provider (Settings -> Job scraping)
   await expect(source).toContainText("No recorded activity");
   await source.locator("summary").click();
   await expect(source.getByText("Verified fits")).toBeVisible();

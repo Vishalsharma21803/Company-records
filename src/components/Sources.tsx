@@ -10,7 +10,7 @@ import { cx, fmtDateTime, todayIST } from "./ui";
 
 const usd = (n: number | null) => (n === null ? "—" : n === 0 ? "$0" : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`);
 const NO_TREG = new Set(["ATS watchlist", "Himalayas"]);
-const ACCOUNT: Record<string, string> = { company: "Company Treg", personal: "Personal Treg" };
+const ACCOUNT: Record<string, string> = { company: "New Treg ID", personal: "Personal Treg" };
 
 function Card({ title, icon: Icon, children, testid, right }: { title: string; icon: typeof Radar; children: React.ReactNode; testid: string; right?: React.ReactNode }) {
   return (
