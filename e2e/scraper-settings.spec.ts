@@ -51,7 +51,7 @@ test("job scraping: Treg default, per-board Bright Data, saved and shown on Sour
     await search.fill("Glassdoor");
     await expect(page.getByTestId("scorecard")).toContainText("Bright Data");
     await search.fill("Naukri");
-    await expect(page.getByTestId("scorecard")).toContainText("Company Treg");
+    await expect(page.getByTestId("scorecard")).toContainText("New Treg ID");
   } finally {
     await db`delete from ${db(schema)}.app_settings where key in ('scraper', 'scraper_health')`;
     await db.end();

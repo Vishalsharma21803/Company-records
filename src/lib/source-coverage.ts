@@ -15,13 +15,13 @@ export const SOURCE_COVERAGE: Readonly<Record<string, string>> = {
   RemoteOK: "Treg · global remote · off by default",
   "We Work Remotely": "Treg · global remote · off by default",
   "ATS watchlist": "Employer job boards",
-  "LinkedIn (Treg)": "Company Treg",
-  "LinkedIn post": "Company Treg",
-  Hirebase: "Company Treg",
-  Google: "Company Treg",
+  "LinkedIn (Treg)": "New Treg ID",
+  "LinkedIn post": "New Treg ID",
+  Hirebase: "New Treg ID",
+  Google: "New Treg ID",
   Himalayas: "Public job feed",
   "Gmail alert": "Gmail recommendations",
-  JobsPipe: "Company Treg · expansion pass",
+  JobsPipe: "New Treg ID · expansion pass",
 };
 
 import { BOARDS, BOARD_LABEL, EXTRA_LABEL, PROVIDER_NAME, boardProvider, type ScraperSettings } from "./scraper-settings";
@@ -32,7 +32,7 @@ const SOURCE_KEY: Record<string, keyof ScraperSettings["sources"]> = {
 /** Coverage labels from the saved Settings -> Job scraping choice (which provider each board uses, which sources are off). */
 export function coverageFor(s: ScraperSettings): Record<string, string> {
   const out: Record<string, string> = { ...SOURCE_COVERAGE };
-  const acct = s.treg_account === "company" ? "Company Treg" : "Personal Treg";
+  const acct = s.treg_account === "company" ? "New Treg ID" : "Personal Treg";
   for (const b of BOARDS) {
     const label = BOARD_LABEL[b];
     const p = boardProvider(s, b);
