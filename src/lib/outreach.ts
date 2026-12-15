@@ -52,8 +52,17 @@ export type QueueRow = {
 export type QueueState = "to_send" | "queued" | "followup" | "waiting" | "done";
 export type QueueItem = {
   key: string; state: QueueState; kind: string; ids: string[]; primary: QueueRow; jobs: { id: string; title: string; stage: string; url: string | null }[];
-  heldBy?: string; heldUntil?: string | null; outcome?: string;
+  heldBy?: string; heldUntil?: string | null; outcome?: string; priority: Priority;
 };
+export type Priority = "high" | "normal";
+const APPLIED_STAGES = new Set(["applied", "screening", "interview"]);
+const SAME_STACK = /\b(react|node\.?js|typescript|mern|express|postgres(?:ql)?|mongodb)\b/i;
+/** High: an LPU alumnus, someone at a company Vishal has already applied to, or someone working on his stack (15 Dec). Everyone else is Normal, never removed. Pure. */
+export function contactPriority(rows: Pick<QueueRow, "is_alumni" | "stage" | "hook">[]): Priority {
+  return rows.some((r) => r.is_alumni || APPLIED_STAGES.has(r.stage) || (!!r.hook && /works with/i.test(r.hook) && SAME_STACK.test(r.hook))) ? "high" : "normal";
+}
+/** Referral contacts get an email only to a confirmed address (verified or published by the company); risky addresses stay LinkedIn-only. */
+export const emailableReferral = (r: Pick<QueueRow, "kind" | "email" | "email_status">) => r.kind === "referral" && !!r.email && ["verified", "published"].includes(String(r.email_status));
 
 function linkedInSlug(url: string | null) {
   if (!url) return null;
@@ -88,7 +97,7 @@ export function buildQueue(rows: QueueRow[], today = istToday(), inProgress = ne
     else if (top.status === "no_reply") { state = "done"; outcome = "no_reply"; }
     else if (top.status === "sent") state = top.followup_at && top.followup_at <= today && !top.followup_email_at ? "followup" : "waiting";
     else state = "to_send";
-    items.push({ key, state, outcome, kind: primary.kind, ids: rs.map((r) => r.id), primary,
+    items.push({ key, state, outcome, kind: primary.kind, ids: rs.map((r) => r.id), primary, priority: contactPriority(rs),
       jobs: rs.map((r) => ({ id: r.job_id, title: r.job_title, stage: r.stage, url: r.job_url })) });
   }
   // One referral per company at a time: wait while one is out (sent, follow-up date not reached); otherwise release the best next one.
@@ -104,7 +113,7 @@ export function buildQueue(rows: QueueRow[], today = istToday(), inProgress = ne
     });
   }
   const order: Record<QueueState, number> = { followup: 0, to_send: 1, waiting: 2, queued: 3, done: 4 };
-  return items.sort((a, b) => order[a.state] - order[b.state] || (a.kind === "referral" ? 1 : 0) - (b.kind === "referral" ? 1 : 0)
+  return items.sort((a, b) => order[a.state] - order[b.state] || (a.priority === "high" ? 0 : 1) - (b.priority === "high" ? 0 : 1) || (a.kind === "referral" ? 1 : 0) - (b.kind === "referral" ? 1 : 0)
     || String(b.primary.applied_at ?? "").localeCompare(String(a.primary.applied_at ?? "")) || a.primary.company.localeCompare(b.primary.company));
 }
 
@@ -187,7 +196,7 @@ export async function queueRows(): Promise<QueueRow[]> {
       attachment.filename as resume_filename,
       (select e.sent_at::text from outreach_emails e where e.referral_id = r.id and e.kind = 'first' and e.status = 'sent' limit 1) as first_email_at,
       (select e.sent_at::text from outreach_emails e where e.referral_id = r.id and e.kind = 'followup' and e.status = 'sent' limit 1) as followup_email_at,
-      (select r2.name from outreach_emails e join referrals r2 on r2.id = e.referral_id where e.job_id = j.id and e.kind = 'first' and e.status in ('sending','sent') limit 1) as job_emailed_by
+      (select r2.name from outreach_emails e join referrals r2 on r2.id = e.referral_id where e.job_id = j.id and e.kind = 'first' and e.status in ('sending','sent') and (r2.kind = 'referral') = (r.kind = 'referral') limit 1) as job_emailed_by
     from referrals r join jobs j on j.id = r.job_id join companies c on c.id = j.company_id
     left join lateral (${outreachResume(sql`j.id`)}) attachment on true
     where not j.archived and j.stage in ('ready','tailoring','applied','screening','interview','blocked')
@@ -202,7 +211,8 @@ export async function getQueue() {
   const linkedinRows = await sql`select key, value from app_settings where starts_with(key, ${LINKEDIN_PREFIX})`;
   const progress = new Map(linkedinRows.map((row) => [String(row.key).slice(LINKEDIN_PREFIX.length), row.value as LinkedInProgress]));
   const linkedin = buildLinkedInQueue(rows, progress);
-  const items = buildQueue(rows.filter((row) => row.kind !== "referral" && !!row.email));
+  // Email first (15 Dec): hiring contacts with any address, plus referral contacts with a confirmed address.
+  const items = buildQueue(rows.filter((row) => (row.kind !== "referral" && !!row.email) || emailableReferral(row)));
   const count = (s: QueueState) => items.filter((i) => i.state === s).length;
   return { items, linkedin, mode, live_switch: on, live_blocker: liveBlocker(), cap: DAILY_CAP, sent_today: await sentToday(mode), today: istToday(),
     counts: { to_send: count("to_send"), followup: count("followup"), waiting: count("waiting"), queued: count("queued"), done: count("done") } };
@@ -242,13 +252,14 @@ export async function sendOutreachEmail(input: { referral_id: string; kind: "fir
   const [r] = await sql`select r.id, r.job_id, r.kind, r.name, r.email, r.email_status, r.status, to_char(r.followup_at,'YYYY-MM-DD') as followup_at,
       j.title, c.name as company from referrals r join jobs j on j.id = r.job_id join companies c on c.id = j.company_id where r.id = ${input.referral_id}`;
   if (!r) throw new SendError("Contact not found.", 404, "not_found");
-  if (r.kind === "referral") throw new SendError("Referral contacts are messaged on LinkedIn, not by email.", 400, "referral");
   if (!r.email) throw new SendError("This contact has no email address.", 400, "no_email");
+  if (r.kind === "referral" && !emailableReferral(r as unknown as QueueRow))
+    throw new SendError("Referral emails go only to a verified address. Ask this person on LinkedIn instead.", 400, "referral_unverified");
   if (!["verified", "published"].includes(String(r.email_status)) && input.confirm_risky !== true)
     throw new SendError("This address isn't confirmed and may bounce. Tick the second confirmation to send anyway.", 409, "risky_confirm_required");
   if (input.kind === "first") {
-    const [other] = await sql`select r2.name from outreach_emails e join referrals r2 on r2.id = e.referral_id where e.job_id = ${r.job_id} and e.kind = 'first' and e.status in ('sending','sent') limit 1`;
-    if (other) throw new SendError(`Already emailed ${other.name} about this job. One email per job, plus one follow-up.`, 409, "job_already_emailed");
+    const [other] = await sql`select r2.name from outreach_emails e join referrals r2 on r2.id = e.referral_id where e.job_id = ${r.job_id} and e.kind = 'first' and e.status in ('sending','sent') and (r2.kind = 'referral') = ${r.kind === "referral"} limit 1`;
+    if (other) throw new SendError(r.kind === "referral" ? `Already asked ${other.name} for a referral for this job by email.` : `Already emailed ${other.name} about this job. One email per job, plus one follow-up.`, 409, "job_already_emailed");
   } else {
     const [first] = await sql`select 1 from outreach_emails where referral_id = ${r.id} and kind = 'first' and status = 'sent'`;
     if (!first) throw new SendError("Send the first email before a follow-up.", 409, "no_first_email");

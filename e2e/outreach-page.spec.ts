@@ -85,7 +85,7 @@ test("P3 server refuses unconfirmed, risky, duplicate and referral sends", async
     const job = await post({ ...base, referral_id: ids["Asha Catchall"], confirm: true, confirm_risky: true });
     expect((await job.json()).code).toBe("job_already_emailed");
     expect((await post({ ...base, referral_id: ids["Ben Verified"], confirm: true })).status()).toBe(409);       // second click / retry
-    expect((await (await post({ ...base, referral_id: ids["Ref One"], confirm: true })).json()).code).toBe("referral");
+    expect((await (await post({ ...base, referral_id: ids["Ref One"], confirm: true })).json()).code).toBe("no_email");   // LinkedIn-only referral
     const [{ n }] = await sql`select count(*)::int as n from outreach_emails where mode = 'live'`;
     expect(n).toBe(0);                                                                                           // nothing ever went live
   } finally { await sql.end(); }
@@ -250,4 +250,49 @@ test("P9 a job without a PDF uses the approved original and refuses to send when
       from outreach_emails e join resumes r on r.id=e.resume_id where e.referral_id=${contact.id}`;
     expect(logged).toMatchObject({ attachment_filename: "vishal_sharma_resume.pdf", label: "Original outreach resume", is_pdf: true });
   } finally { await sql.end(); }
+});
+
+test("P10 email-first: priority tag and filter, referral emails only to confirmed addresses", async ({ page }) => {
+  const sql = db();
+  try {
+    await sql`delete from referrals where name in ('Rita Refmail','Rob Riskyref')`;
+    const [{ job_id }] = await sql`select job_id from referrals where name = 'Ben Verified'`;
+    await sql`insert into referrals(job_id, kind, name, title, linkedin_url, email, email_status, subject, message, hook) values
+      (${job_id}, 'referral', 'Rita Refmail', 'SDE', 'https://www.linkedin.com/in/rita-refmail', 'rita@vaiticka.example', 'verified', 'Referral for React Developer at Vaiticka? — Vishal Sharma', 'Hi Rita, would you be open to referring me?', 'works with React'),
+      (${job_id}, 'referral', 'Rob Riskyref', 'SDE', 'https://www.linkedin.com/in/rob-riskyref', 'rob@vaiticka.example', 'catch_all', null, null, 'SDE at Vaiticka')`;
+    await login(page); await page.goto("/outreach");
+    // a referral with a verified address shows in the Email queue, tagged High (same stack); the risky one doesn't
+    await expect(item(page, "Rita Refmail")).toHaveAttribute("data-kind", "referral");
+    await expect(item(page, "Rita Refmail").getByTestId("priority-badge")).toHaveAttribute("data-priority", "high");
+    await expect(item(page, "Rob Riskyref")).toHaveCount(0);
+    // filter: High keeps Rita, Normal hides her; nobody is removed with All
+    await page.getByTestId("priority-filter").selectOption("normal");
+    await expect(item(page, "Rita Refmail")).toHaveCount(0);
+    await page.getByTestId("priority-filter").selectOption("high");
+    await expect(item(page, "Rita Refmail")).toBeVisible();
+    for (const b of await page.getByTestId("outreach-item").getByTestId("priority-badge").all()) await expect(b).toHaveAttribute("data-priority", "high");
+    await page.getByTestId("priority-filter").selectOption("all");
+    // referral email goes out (captured in tests) even though a hiring contact may already have been emailed about the same job
+    await item(page, "Rita Refmail").getByTestId("send-email").click();
+    const dlg = page.getByTestId("send-dialog");
+    await expect(dlg.getByLabel("Subject")).toHaveValue(/^Referral for /);
+    await dlg.getByTestId("send-now").click();
+    await expect(page.getByRole("status").filter({ hasText: "Test mode" })).toBeVisible();
+    const [e] = await sql`select e.mode from outreach_emails e join referrals r on r.id = e.referral_id where r.name = 'Rita Refmail'`;
+    expect(e.mode).toBe("capture");
+    const [{ id: robId }] = await sql`select id from referrals where name = 'Rob Riskyref'`;
+    const risky = await page.request.post("/api/outreach/send", { data: { referral_id: robId, kind: "first", subject: "s", body: "b", confirm: true, confirm_risky: true } });
+    expect(risky.status()).toBe(400); expect((await risky.json()).code).toBe("referral_unverified");
+    // LinkedIn view: both still listed with their tags, and the priority filter works there too
+    await page.getByRole("button", { name: "LinkedIn", exact: true }).click();
+    await page.getByTestId("priority-filter").selectOption("normal");
+    await expect(page.getByTestId("linkedin-contact").getByTestId("priority-badge").filter({ has: page.locator('[data-priority="high"]') })).toHaveCount(0);
+    for (const b of await page.getByTestId("linkedin-contact").getByTestId("priority-badge").all()) await expect(b).toHaveAttribute("data-priority", "normal");
+    const [{ n }] = await sql`select count(*)::int as n from outreach_emails where mode = 'live'`;
+    expect(n).toBe(0);
+  } finally {
+    await sql`delete from outreach_emails where referral_id in (select id from referrals where name in ('Rita Refmail','Rob Riskyref'))`;
+    await sql`delete from referrals where name in ('Rita Refmail','Rob Riskyref')`;
+    await sql.end();
+  }
 });

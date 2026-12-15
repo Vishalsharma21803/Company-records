@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ArrowUpRight, ChevronDown, Search } from "lucide-react";
 import type { LinkedInItem, LinkedInStep } from "@/lib/outreach";
 import { Button, copyText, cx, fmtDate, inputCls, useToast } from "./ui-extra";
+import { PriorityBadge, PrioritySelect, type PriorityFilter } from "./OutreachPriority";
 
 const QUEUES = {
   new: "To connect", invited: "Requests sent", connected: "Connected · ready to message",
@@ -34,10 +35,12 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
   const toast = useToast();
   const [tab, setTab] = useState<Queue>("new");
   const [contactType, setContactType] = useState<ContactType>("all");
+  const [prio, setPrio] = useState<PriorityFilter>("all");
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const matchesType = (item: LinkedInItem) => contactType === "all" || (item.kind === "referral" ? contactType === "referral" : contactType === "hiring");
+  const matchesType = (item: LinkedInItem) => (contactType === "all" || (item.kind === "referral" ? contactType === "referral" : contactType === "hiring"))
+    && (prio === "all" || item.priority === prio);
   const groups = Object.groupBy(items.filter(matchesType), queue);
   const term = search.trim().toLowerCase();
   const visible = (groups[tab] ?? []).filter(({ primary, jobs }) =>
@@ -76,6 +79,7 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
             {CONTACT_TYPES[type]}
           </Button>
         ))}
+        <PrioritySelect value={prio} onChange={(v) => { setPrio(v); setExpanded(null); }} />
       </div>
       <div role="tablist" aria-label="LinkedIn queue" className="flex flex-wrap gap-1">
         {(Object.keys(QUEUES) as Queue[]).map((key) => (
@@ -108,6 +112,7 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
               <div className="flex flex-wrap justify-between gap-3">
                 <div className="min-w-0 space-y-1">
                   <p className="flex flex-wrap items-center gap-2 font-semibold">{p.name}
+                    <PriorityBadge priority={item.priority} />
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{isReferral ? "Referral contact" : "Hiring contact"}</span>
                     {p.is_alumni && <span className="text-xs font-medium text-amber-700">LPU alumni</span>}
                   </p>

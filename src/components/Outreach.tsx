@@ -7,6 +7,7 @@ import { AddJobModal } from "./AddJobModal";
 import { SendEmailDialog, type SendTarget } from "./SendEmailDialog";
 import { LinkedInOutreach } from "./LinkedInOutreach";
 import { LiveSendingSwitch } from "./LiveSendingSwitch";
+import { PriorityBadge, PrioritySelect, type PriorityFilter } from "./OutreachPriority";
 import { Button, cx, fmtDate, inputCls, useToast } from "./ui-extra";
 
 type Queue = { items: QueueItem[]; linkedin: LinkedInItem[]; mode: "live" | "capture"; live_switch: boolean; live_blocker: string | null; cap: number; sent_today: number; today: string; counts: Record<QueueState, number> };
@@ -26,6 +27,7 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
   const [q, setQ] = useState(initial);
   const [tab, setTab] = useState<QueueState | "send">("send");
   const [stage, setStage] = useState("all");
+  const [prio, setPrio] = useState<PriorityFilter>("all");
   const [channel, setChannel] = useState<"email" | "linkedin">("email");
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState<string | null>(null);
@@ -42,8 +44,8 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
     const st = stage === "all" || i.jobs.some((j) => j.stage === stage);
     const s = search.trim().toLowerCase();
     const se = !s || `${i.primary.name} ${i.primary.company} ${i.primary.job_title}`.toLowerCase().includes(s);
-    return inTab && st && se;
-  }), [q, tab, stage, search]);
+    return inTab && st && se && (prio === "all" || i.priority === prio);
+  }), [q, tab, stage, search, prio]);
   const count = (t: QueueState | "send") => (t === "send" ? q.counts.to_send : q.counts[t]);
 
   return (
@@ -77,6 +79,7 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
           <select aria-label="Job stage" className={cx(inputCls, "w-auto")} value={stage} onChange={(e) => setStage(e.target.value)}>
             <option value="all">All stages</option>{Object.entries(STAGE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
+          <PrioritySelect value={prio} onChange={setPrio} />
         </div>
 
         <ul className="space-y-2" data-testid="outreach-list">
@@ -91,6 +94,7 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
                   <div className="min-w-0">
                     <p className="flex flex-wrap items-center gap-1.5 font-semibold">
                       <UserRound className="size-4 text-slate-400" />{p.name}
+                      <PriorityBadge priority={i.priority} />
                       <span className="rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600 ring-1 ring-slate-200">{KIND[i.kind] ?? i.kind}</span>
                       {p.is_alumni && <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800 ring-1 ring-amber-200">LPU alumni</span>}
                       {i.outcome && <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-800">{OUTCOME[i.outcome]}</span>}
