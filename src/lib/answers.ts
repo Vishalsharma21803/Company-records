@@ -151,7 +151,8 @@ ${extra}`;
   };
   const check = (q: Question, input: string): Answer => {
     if (!input) return { id: q.id, answer: "", warning: "No answer returned. Please review this field." };
-    const text = q.options?.length ? q.options.find((o) => o.toLowerCase() === input.toLowerCase()) : input;
+    const normOpt = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+    const text = q.options?.length ? q.options.find((o) => normOpt(o) === normOpt(input)) : input;
     if (text === undefined) return { id: q.id, answer: "", warning: "No exact option matched. Please choose it yourself." };
     const limit = limits.get(q.id)!;
     if (text.length > limit) return { id: q.id, answer: "", warning: `The draft exceeded ${limit} characters. Please write a shorter answer.` };

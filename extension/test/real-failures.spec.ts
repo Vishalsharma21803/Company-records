@@ -288,4 +288,303 @@ test("Page context extraction detects Indeed SmartApply, Workday, iCIMS, and JSO
   expect(wdCtx.hostCompany).toBe("q2ebanking");
   expect(wdCtx.jobTitle).toBe("Software Engineer I");
   expect(wdCtx.reqId).toBe("7654321");
+
+  await page.route("https://jobs.lever.co/hevodata/6cbbe304-e065-4711-bf3e-756795d2bc2a/apply", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html><head><title>Hevo Data - SDE I</title></head><body><form><input name="name"></form></body></html>`,
+    }),
+  );
+  await page.goto("https://jobs.lever.co/hevodata/6cbbe304-e065-4711-bf3e-756795d2bc2a/apply");
+  await page.addScriptTag({ path: path.join(__dirname, "../core.js") });
+  const leverCtx = await page.evaluate(() => (globalThis as any).DotCore.extractPageContext());
+  expect(leverCtx.company).toBe("Hevo Data");
+  expect(leverCtx.jobTitle).toBe("SDE I");
+});
+
+test("Zoho Recruit deep crux-* / crc-form-row / crc-form-tabularrow DOM resolves every label and fills cleanly", async ({ page }) => {
+  await page.route("https://pitchcatalyst.zohorecruit.in/jobs/Careers/98597000000317007/Node-JS-Developer", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html><head><title>Pitch Catalyst - Node.JS Developer</title></head><body>
+      <form class="crc-form-container">
+        <div class="crc-form-sec">
+          <div class="crc-form-row crc-rec-form_98597000000003165">
+            <label class="crm-from-label">First Name</label>
+            <div class="crc-form-field">
+              <crux-text-component cx-prop-label="First Name">
+                <div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="rec-form_98597000000003165"></div></lyte-input></div>
+              </crux-text-component>
+            </div>
+          </div>
+          <div class="crc-form-row crc-rec-form_98597000000003167">
+            <label class="crm-from-label">Last Name</label>
+            <div class="crc-form-field">
+              <crux-text-component cx-prop-label="Last Name">
+                <div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="rec-form_98597000000003167"></div></lyte-input></div>
+              </crux-text-component>
+            </div>
+          </div>
+          <div class="crc-form-row crc-rec-form_98597000000003169">
+            <label class="crm-from-label">Email</label>
+            <div class="crc-form-field">
+              <crux-email-component cx-prop-label="Email">
+                <div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="rec-form_98597000000003169"></div></lyte-input></div>
+              </crux-email-component>
+            </div>
+          </div>
+          <div class="crc-form-row crc-rec-form_98597000000003171">
+            <label class="crm-from-label">Mobile</label>
+            <div class="crc-form-field">
+              <crux-phone-component cx-prop-label="Mobile">
+                <div class="cxElementValue">
+                  <lyte-dropdown><lyte-drop-button role="combobox" aria-controls="cc-list">(+91)</lyte-drop-button></lyte-dropdown>
+                  <lyte-input><div class="lyteField"><input type="text" name="rec-form_98597000000003171"></div></lyte-input>
+                </div>
+              </crux-phone-component>
+            </div>
+          </div>
+          <div class="crc-form-row crc-rec-form_98597000000003177">
+            <label class="crm-from-label">City</label>
+            <div class="crc-form-field crc-form-autocomplete">
+              <crux-text-component cx-prop-label="City">
+                <div class="cxElementValue"><div role="combobox"><input id="inputId" type="text"></div></div>
+              </crux-text-component>
+            </div>
+          </div>
+          <div class="crc-form-row crc-rec-form_98597000000003191">
+            <label class="crm-from-label">Expected Salary</label>
+            <div class="crc-form-field">
+              <crux-number-component cx-prop-label="Expected Salary">
+                <div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" maxlength="16" name="rec-form_98597000000003191"></div></lyte-input></div>
+              </crux-number-component>
+            </div>
+          </div>
+          <div class="crc-form-row crc-rec-form_98597000000003193">
+            <label class="crm-from-label">Current Salary</label>
+            <div class="crc-form-field">
+              <crux-number-component cx-prop-label="Current Salary">
+                <div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" maxlength="16" name="rec-form_98597000000003193"></div></lyte-input></div>
+              </crux-number-component>
+            </div>
+          </div>
+          <div class="crc-form-row crc-rec-form_98597000000316001">
+            <label class="crm-from-label">When can you join?</label>
+            <div class="crc-form-field">
+              <crux-textarea-component cx-prop-label="When can you join?">
+                <div class="cxElementValue"><lyte-input><div class="lyteField"><textarea name="rec-form_98597000000316001"></textarea></div></lyte-input></div>
+              </crux-textarea-component>
+            </div>
+          </div>
+          <div class="crc-form-row crc-rec-form_98597000000316002">
+            <label class="crm-from-label">This is an onsite job in New Delhi are you ok with that ?</label>
+            <div class="crc-form-field">
+              <crux-text-component cx-prop-label="This is an onsite job in New Delhi are you ok with that ?">
+                <div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="rec-form_98597000000316002" required></div></lyte-input></div>
+              </crux-text-component>
+            </div>
+          </div>
+        </div>
+        <div class="crc-form-sec Educational_Details">
+          <div class="crc-form-tabularrow">
+            <label class="crm-from-label">Institute / School</label>
+            <crux-text-component cx-prop-label="Institute / School"><div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="98597000000269524_1"></div></lyte-input></div></crux-text-component>
+          </div>
+          <div class="crc-form-tabularrow">
+            <label class="crm-from-label">Major / Department</label>
+            <crux-text-component cx-prop-label="Major / Department"><div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="98597000000269525_1"></div></lyte-input></div></crux-text-component>
+          </div>
+          <div class="crc-form-tabularrow">
+            <label class="crm-from-label">Degree</label>
+            <crux-text-component cx-prop-label="Degree"><div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="98597000000269526_1"></div></lyte-input></div></crux-text-component>
+          </div>
+        </div>
+        <div class="crc-form-sec Experience_Details">
+          <div class="crc-form-tabularrow">
+            <label class="crm-from-label">Occupation / Title</label>
+            <crux-text-component cx-prop-label="Occupation / Title"><div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="98597000000269534_1"></div></lyte-input></div></crux-text-component>
+          </div>
+          <div class="crc-form-tabularrow">
+            <label class="crm-from-label">Company</label>
+            <crux-text-component cx-prop-label="Company"><div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="98597000000269535_1"></div></lyte-input></div></crux-text-component>
+          </div>
+          <div class="crc-form-tabularrow">
+            <label class="crm-from-label">Summary</label>
+            <crux-textarea-component cx-prop-label="Summary"><div class="cxElementValue"><lyte-input><div class="lyteField"><textarea name="98597000000269536_1"></textarea></div></lyte-input></div></crux-textarea-component>
+          </div>
+        </div>
+      </form></body></html>`,
+    }),
+  );
+  await page.goto("https://pitchcatalyst.zohorecruit.in/jobs/Careers/98597000000317007/Node-JS-Developer");
+  await startExtension(page);
+
+  await expect(page.locator('input[name="rec-form_98597000000003165"]')).toHaveValue("Vishal");
+  await expect(page.locator('input[name="rec-form_98597000000003167"]')).toHaveValue("Sharma");
+  await expect(page.locator('input[name="rec-form_98597000000003169"]')).toHaveValue("vishal.sharma@sifars.com");
+  await expect(page.locator('input[name="rec-form_98597000000003171"]')).toHaveValue("9876543210");
+  await expect(page.locator("#inputId")).toHaveValue("Ludhiana");
+  // Bare numeric digits for maxlength="16" Zoho number inputs (never truncated currency strings)
+  await expect(page.locator('input[name="rec-form_98597000000003191"]')).toHaveValue("600000");
+  await expect(page.locator('input[name="rec-form_98597000000003193"]')).toHaveValue("0");
+  await expect(page.locator('textarea[name="rec-form_98597000000316001"]')).toHaveValue("Within 30 days of offer");
+  await expect(page.locator('input[name="rec-form_98597000000316002"]')).toHaveValue(/Test answer: This is an onsite job in New Delhi/);
+  // Repeating Education & Experience subforms
+  await expect(page.locator('input[name="98597000000269524_1"]')).toHaveValue("Lovely Professional University");
+  await expect(page.locator('input[name="98597000000269526_1"]')).toHaveValue("B.Tech in Computer Science and Engineering");
+  await expect(page.locator('input[name="98597000000269534_1"]')).toHaveValue("Software Engineer Intern");
+  await expect(page.locator('input[name="98597000000269535_1"]')).toHaveValue("Sifars");
+  // Zero "(question unclear)" rows
+  await expect(page.locator("#dot-apply-panel-host .row").filter({ hasText: "(question unclear)" })).toHaveCount(0);
+});
+
+test("v2.1: Google Forms ARIA radios/listbox, one-click auto-expand history rows, smart picklist AI fallback, and Enter-to-ask", async ({ page }) => {
+  await page.route("https://docs.google.com/forms/d/e/1FAIpQLSTest/viewform", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html><head><title>Application Form - Acme Tech</title></head><body>
+      <form>
+        <div role="listitem">
+          <div role="heading" aria-level="3">Full Name</div>
+          <input type="text" aria-label="Full Name" required>
+        </div>
+        <div role="listitem">
+          <div role="heading" aria-level="3">Are you willing to relocate?</div>
+          <div role="radiogroup" aria-label="Are you willing to relocate?">
+            <div role="radio" aria-label="Yes" aria-checked="false" onclick="this.parentElement.querySelectorAll('[role=radio]').forEach(x=>x.setAttribute('aria-checked','false'));this.setAttribute('aria-checked','true')">Yes</div>
+            <div role="radio" aria-label="No" aria-checked="false" onclick="this.parentElement.querySelectorAll('[role=radio]').forEach(x=>x.setAttribute('aria-checked','false'));this.setAttribute('aria-checked','true')">No</div>
+          </div>
+        </div>
+        <div role="listitem">
+          <label for="cjt">Current Job Title</label>
+          <select id="cjt" name="current_job_title">
+            <option value="">-None-</option>
+            <option value="Fresher">Fresher</option>
+            <option value="Junior Full Stack Developer">Junior Full Stack Developer</option>
+            <option value="Project-Manager">Project-Manager</option>
+          </select>
+        </div>
+        <div class="Educational_Details">
+          <button type="button" class="tabular-group-add" onclick="if(!this.parentElement.querySelector('input')){const d=document.createElement('div');d.className='crc-form-tabularrow';d.innerHTML='<label>Institute / School</label><input type=text name=98597000000269524_1>';this.parentElement.appendChild(d);}">Add</button>
+        </div>
+        <div class="mystery-wrap"><textarea id="mystery2" name="rec-form_43360000008888888" required></textarea></div>
+      </form></body></html>`,
+    }),
+  );
+  await page.goto("https://docs.google.com/forms/d/e/1FAIpQLSTest/viewform");
+  await startExtension(page);
+
+  await expect(page.locator('input[aria-label="Full Name"]')).toHaveValue("Vishal Sharma");
+  // ARIA radiogroup Yes selected cleanly
+  await expect(page.locator('[role="radio"][aria-label="Yes"]')).toHaveAttribute("aria-checked", "true");
+  // Custom employer Current Job Title fell back to AI instead of failing red
+  await expect(page.locator("#cjt")).not.toHaveValue("");
+  // Enter inside custom-question input triggers Ask dot immediately
+  const mysteryRow = page.locator("#dot-apply-panel-host .row").filter({ hasText: "(question unclear)" });
+  const customInput = mysteryRow.locator("input.customq");
+  await customInput.fill("Why Acme Tech?");
+  await customInput.press("Enter");
+  await expect(page.locator("#mystery2")).toHaveValue(/Test answer: Why Acme Tech/);
+});
+
+test("v2.3: Zoho portal Skill Set clicks document-level ul.skl-suggested-skill items and searchable dropdowns type into popup search input", async ({ page }) => {
+  await page.route("https://skills-drop.zohorecruit.in/jobs/Careers/98597000000317099/Test-Role", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html><head><title>Test Co - Node.JS Developer</title></head><body>
+      <form>
+        <div class="crc-form-row">
+          <label class="crm-from-label">Country</label>
+          <div class="select2-container">
+            <button type="button" role="combobox" id="country-combo" aria-haspopup="listbox">Select country</button>
+          </div>
+        </div>
+        <div class="crc-form-row">
+          <label class="crm-from-label">Skill Set</label>
+          <rec-skills-component cx-prop-label="Skill Set">
+            <skills-tag>
+              <ul class="skl-selected-skill">
+                <li><input type="text" id="addSkills" class="skillset-input" name="-add-skills" placeholder="Search and add skills"></li>
+              </ul>
+            </skills-tag>
+          </rec-skills-component>
+        </div>
+      </form>
+      <div id="country-portal" class="select2-results__options" style="display:none">
+        <input type="text" class="select2-search__field" id="country-search">
+        <ul id="country-list"></ul>
+      </div>
+      <div id="skill-portal" style="display:none"><ul class="skl-suggested-skill"></ul></div>
+      <script>
+        const countries = ["Australia","Brazil","Canada","France","Germany","India","Japan","United Kingdom","United States"];
+        const cBtn = document.getElementById("country-combo");
+        const cPortal = document.getElementById("country-portal");
+        const cSearch = document.getElementById("country-search");
+        const cList = document.getElementById("country-list");
+        function renderCountries(q) {
+          cList.innerHTML = "";
+          const shown = q ? countries.filter(x => x.toLowerCase().includes(q.toLowerCase())) : countries.slice(0, 3);
+          for (const c of shown) {
+            const li = document.createElement("li");
+            li.className = "select2-results__option";
+            li.textContent = c;
+            li.onclick = () => { cBtn.textContent = c; cPortal.style.display = "none"; };
+            cList.appendChild(li);
+          }
+        }
+        cBtn.onclick = () => { cPortal.style.display = "block"; renderCountries(""); };
+        cSearch.addEventListener("input", () => renderCountries(cSearch.value));
+
+        const masterSkills = ["React","TypeScript","JavaScript","Node.js","PostgreSQL","MongoDB"];
+        const sInp = document.getElementById("addSkills");
+        const sPortal = document.getElementById("skill-portal");
+        const sUl = sPortal.querySelector("ul");
+        const selectedUl = document.querySelector("ul.skl-selected-skill");
+        sInp.addEventListener("input", () => {
+          const q = sInp.value.trim().toLowerCase();
+          sUl.innerHTML = "";
+          if (!q) { sPortal.style.display = "none"; return; }
+          const hits = masterSkills.filter(x => x.toLowerCase().includes(q));
+          if (!hits.length) { sPortal.style.display = "none"; return; }
+          sPortal.style.display = "block";
+          for (const h of hits) {
+            const li = document.createElement("li");
+            li.setAttribute("role", "button");
+            li.textContent = h;
+            li.onclick = () => {
+              const chip = document.createElement("li");
+              chip.className = "skl-selected-skill-li skl-master";
+              chip.innerHTML = "<span>" + h + "</span>";
+              selectedUl.insertBefore(chip, selectedUl.lastElementChild);
+              sInp.value = "";
+              sPortal.style.display = "none";
+            };
+            sUl.appendChild(li);
+          }
+        });
+      </script></body></html>`,
+    }),
+  );
+  await page.goto("https://skills-drop.zohorecruit.in/jobs/Careers/98597000000317099/Test-Role");
+  await page.addScriptTag({ path: path.join(__dirname, "../core.js") });
+
+  const out = await page.evaluate(async () => {
+    const core = (globalThis as any).DotCore;
+    const fields = core.scan();
+    const prof = {
+      country: "India",
+      current_address: { city: "Mohali", state: "Punjab", country: "India" },
+      skills: ["React", "TypeScript", "JavaScript", "Node.js", "PostgreSQL", "MongoDB"],
+    };
+    const items = core.plan(fields, prof, {});
+    for (const it of items) {
+      if (it.status === "fill") await core.apply(it);
+    }
+    return {
+      country: document.getElementById("country-combo")?.textContent?.trim(),
+      chips: [...document.querySelectorAll("ul.skl-selected-skill li.skl-selected-skill-li span")].map((s) => s.textContent?.trim()),
+    };
+  });
+  expect(out.country).toBe("India");
+  expect(out.chips).toEqual(["React", "TypeScript", "JavaScript", "Node.js", "PostgreSQL", "MongoDB"]);
 });

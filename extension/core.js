@@ -44,9 +44,9 @@
     if (el.querySelector && el.querySelector(`input,select,textarea,button,${ICON_NOISE_SEL}`)) return clean(visibleText(el, true));
     return clean(textOf(el));
   }
-  const OPAQUE_RX = /^(?:(?:rec[\s_-]?form|field|input|control|question|item|text(?:area)?|select|box|col|row|el|elem|id|uid|ctrl|answer|q|f)[\s_#-]*\d+(?:[\s_-]+\d+)*|[0-9a-f]{8}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{12}|\d{4,}|[a-z]{1,4}[\s_-]?\d{6,}|inputid|fieldid|untitled|insert|search|login|log in|sign in|username|user id|suffix|name suffix|select|choose|select an option|no selection|none|n\/a|other)$/i;
+  const OPAQUE_RX = /^(?:(?:rec[\s_-]?form|field|input|control|question|item|text(?:area)?|select|box|col|row|el|elem|id|uid|ctrl|answer|q|f)[\s_#-]*\d+(?:[\s_-]+\d+)*|[0-9a-f]{8}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{12}|\d{4,}(?:\s+\d+)?|[a-z]{1,4}[\s_-]?\d{6,}|input\s*id|field\s*id|untitled|insert|search|login|log in|sign in|username|user id|suffix|name suffix|select|choose|select an option|no selection|none|n\/a|other)$/i;
   const BANNER_RX = /fields marked\s*\*?\s*are required|required fields are marked|find your dream job|^\s*apply:\s+.{15,}|^\s*apply now\b/i;
-  const GENERIC_PH_RX = /^(select|choose|please select|no selection|select an option|--|enter\b|type here|write here|type your|enter your|input\b|search\b|insert\b|mm\/dd\/yyyy|dd\/mm\/yyyy|yyyy-mm-dd|e\.?g\.?)/i;
+  const GENERIC_PH_RX = /^(select|choose|please select|no selection|select an option|--|enter\b|type here|write here|type your|enter your|start typing|input\b|search\b|insert\b|mm\/dd\/yyyy|dd\/mm\/yyyy|yyyy-mm-dd|e\.?g\.?)/i;
   const isOpaqueLabel = (s) => {
     const t = clean(s);
     if (!t || t.length < 2) return true;
@@ -116,8 +116,9 @@
     const msgs = [...drawer.querySelectorAll(".botMsg, [class*='botItem'] [class*='msg']")]; return msgs.length ? textOf(msgs[msgs.length - 1]) : "";
   }
   const FIELD_CONTROL_SEL = "input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([type=submit]):not([type=button]), select, textarea, [contenteditable='true']";
-  const SINGLE_FIELD_WRAPPER = "[class*='rec-form-field'],[class*='rec-form-row'],[class*='crc-form'],[class*='cw-field'],[class*='cw-row'],[class*='form-field'],[class*='form-group'],[class*='field-wrapper'],[class*='input-group'],[class*='question-row'],[role='listitem'],lyte-input,lyte-textarea,lyte-dropdown,oj-input-text,oj-text-area,oj-select-one,oj-select-single";
-  const STOP_BOUNDARY = "form,section,main,article,body,fieldset";
+  const ROW_CONTAINER_SEL = ".crc-form-row:not(.crc-form-sec),.crc-form-tabularrow,[class*='rec-form-field'],[class*='rec-form-row'],[class*='cw-field'],[class*='cw-row'],[class*='form-field'],[class*='form-group'],[class*='field-wrapper'],[class*='input-group'],[class*='question-row'],[role='listitem'],oj-input-text,oj-text-area,oj-select-one,oj-select-single";
+  const STOP_BOUNDARY = "form,section,main,article,body,fieldset,.wbf-doublewrapper,.tabular-main-div,.crc-form-sec";
+  const ROW_LABEL_SEL = ":scope > label,:scope > .crm-from-label,:scope > [class*='label']:not(input):not(select):not(textarea),label.crm-from-label,label,[data-field-label],lyte-label,oj-label,[role='heading'],[class*='label']:not(input):not(select):not(textarea),[class*='question'],[class*='field-title'],[class*='title']:not(h1)";
   function usableLabel(raw) {
     const t = stripTrailingWidgetNoise(raw);
     if (!t || t.length < 2) return "";
@@ -153,16 +154,31 @@
       return best ? best.t : "";
     } catch { return ""; }
   }
+  function isLabelForOther(cand, el, doc) {
+    if (!cand?.matches?.("label[for]")) return false;
+    const f = cand.getAttribute("for");
+    if (!f || f === el.id) return false;
+    const target = doc.getElementById?.(f);
+    return Boolean(target && target !== el && !target.contains(el) && !el.contains(target));
+  }
   function labelInfo(el, doc = document, individualChoice = false) {
     const chat = chatQuestion(el);
     if (chat) return { label: clean(chat).slice(0, 400), source: "chat" };
+    // Zoho Recruit subform duration dropdowns expose exact role in aria-controls: cxdby-<id>_<row>_from_month
+    const zohoDur = String(el.getAttribute?.("aria-controls") || "").match(/^cxdby-\d+_\d+_(from|to)_(month|year)$/i);
+    if (zohoDur) {
+      const cap = (w) => w[0].toUpperCase() + w.slice(1).toLowerCase();
+      return { label: `${cap(zohoDur[1])} ${cap(zohoDur[2])}`, source: "explicit" };
+    }
     const rn = el.getRootNode?.(); if (rn && rn !== doc && rn.getElementById) doc = rn;   // inputs inside open shadow roots
     const tries = [];
     const lb = el.getAttribute("aria-labelledby"); if (lb) tries.push(byIds(lb, doc));
     if (el.id) { try { const l = doc.querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l) tries.push(labelTextOf(l)); } catch { /* bad id */ } }
     const wrap = el.closest("label"); if (wrap) tries.push(labelTextOf(wrap));
     if (el.getAttribute("aria-label")) tries.push(el.getAttribute("aria-label"));
-    // Custom web components (Zoho Lyte, Oracle JET, etc.) often store the field label on the host attribute
+    // Zoho Recruit (crux-*, rec-*-component) stores the exact field label in cx-prop-label; Oracle JET / Lyte use lt-prop-label / label-hint
+    const zohoHost = el.closest("[cx-prop-label]");
+    if (zohoHost) tries.push(zohoHost.getAttribute("cx-prop-label"));
     const customHost = el.closest("lyte-input,lyte-textarea,lyte-dropdown,oj-input-text,oj-text-area,oj-select-one,oj-select-single");
     for (const a of ["lt-prop-label", "label-hint", "data-label", "data-field-label"]) {
       const v = el.getAttribute(a) || customHost?.getAttribute(a);
@@ -172,7 +188,7 @@
     const explicit = tries.map(usableLabel).find(Boolean);
     if (explicit) return { label: explicit, source: "explicit" };
 
-    // Container-owned label BEFORE blind sibling climbing (fixes Zoho Recruit, Oracle JET, Google Forms, Bootstrap/Tailwind rows)
+    // Table cell label (left sibling th/td in same tr)
     const td = el.closest("td");
     const tr = td?.closest("tr");
     if (tr && td) {
@@ -185,39 +201,40 @@
         prevCell = prevCell.previousElementSibling;
       }
     }
-    const wrapper = el.closest(SINGLE_FIELD_WRAPPER);
-    if (wrapper) {
-      const nonChoiceCount = wrapper.querySelectorAll(FIELD_CONTROL_SEL).length;
-      const choiceGroups = new Set([...wrapper.querySelectorAll("input[type=radio],input[type=checkbox]")].map((x) => `${x.type}:${x.name || x.id}`));
-      const totalFields = nonChoiceCount + choiceGroups.size;
-      const isKnownRow = wrapper.matches("[class*='rec-form-field'],[class*='rec-form-row'],[class*='crc-form'],[class*='cw-field'],[class*='cw-row'],[role='listitem'],lyte-input,lyte-textarea,lyte-dropdown,oj-input-text,oj-text-area,oj-select-one,oj-select-single");
-      if (totalFields <= 1 || (isKnownRow && nonChoiceCount <= 1 && choiceGroups.size <= 1)) {
-        const owned = [...wrapper.querySelectorAll("label,[data-field-label],lyte-label,oj-label,[role='heading'],[class*='label']:not(input):not(select):not(textarea),[class*='question'],[class*='field-title'],[class*='title']:not(h1)")]
-          .find((cand) => !cand.contains(el) && !el.contains(cand) && !cand.querySelector("input,select,textarea"));
-        if (owned) {
-          const t = usableLabel(labelTextOf(owned));
-          if (t && !isOpaqueLabel(t)) return { label: t, source: "container" };
-        }
-      }
-    }
 
-    // Tight preceding sibling (never climb past a form/section boundary or steal another input's label)
+    // Climb up through nested web components (up to 8 levels, e.g. input -> lyteField -> lyte-input -> cxElementValue -> crux-* -> crc-form-field -> crc-form-row)
+    // checking container-owned labels and preceding siblings at each level while respecting multi-field boundaries.
     let n = el, hops = 0;
-    while (n && hops < 4) {
+    while (n && hops < 8) {
       const parent = n.parentElement;
       if (!parent || parent.matches("body,main")) break;
-      const multiFieldParent = parent.matches(STOP_BOUNDARY) || parent.querySelectorAll(FIELD_CONTROL_SEL).length > 1;
+      const isZohoRow = parent.matches(".crc-form-row:not(.crc-form-sec),.crc-form-tabularrow");
+      const isRowContainer = isZohoRow || parent.matches(ROW_CONTAINER_SEL);
+      if (isRowContainer) {
+        const nonChoiceCount = parent.querySelectorAll(FIELD_CONTROL_SEL).length;
+        const choiceGroups = new Set([...parent.querySelectorAll("input[type=radio],input[type=checkbox]")].map((x) => `${x.type}:${x.name || x.id}`));
+        const totalFields = nonChoiceCount + choiceGroups.size;
+        if (isZohoRow || totalFields <= 1) {
+          const owned = [...parent.querySelectorAll(ROW_LABEL_SEL)]
+            .find((cand) => !cand.contains(el) && !el.contains(cand) && !cand.querySelector("input,select,textarea") && !isLabelForOther(cand, el, doc));
+          if (owned) {
+            const t = usableLabel(labelTextOf(owned));
+            if (t && !isOpaqueLabel(t)) return { label: t, source: "container" };
+          }
+        }
+      }
+      const multiFieldParent = !isZohoRow && (parent.matches(STOP_BOUNDARY) || parent.querySelectorAll(FIELD_CONTROL_SEL).length > 1);
       let sib = n.previousElementSibling, k = 0;
-      while (sib && k < 3) {
+      while (sib && k < 4) {
+        if (sib.tagName === "TEMPLATE" || sib.tagName === "SCRIPT" || sib.tagName === "STYLE") { sib = sib.previousElementSibling; continue; }
         if (sib.matches?.("input,select,textarea,[role=combobox]") || sib.querySelector?.("input,select,textarea,[role=combobox]")) break;   // never reach past another field
-        const ownedByOther = sib.matches?.("label[for]") && sib.getAttribute("for") && sib.getAttribute("for") !== el.id;
-        if (!ownedByOther && !sib.matches?.("h1")) {
+        if (!isLabelForOther(sib, el, doc) && !sib.matches?.("h1")) {
           const t = usableLabel(labelTextOf(sib));
           if (t && t.length < 320 && !isOpaqueLabel(t)) return { label: t, source: "sibling" };
         }
         sib = sib.previousElementSibling; k++;
       }
-      if (multiFieldParent) break;
+      if (multiFieldParent || isZohoRow) break;
       n = parent; hops++;
     }
 
@@ -244,27 +261,49 @@
   }
 
   // ---------------- field discovery ----------------
-  const PH_RX = /^(select|choose|please select|no selection|[—–-]*\s*make a selection|--|-$|none selected)/i;   // placeholder options
+  const PH_RX = /^(select|choose|please select|no selection|[—–-]*\s*make a selection|--|-$|none selected|-?\s*none\s*-?)/i;   // placeholder options
   const SKIP_TYPES = /^(hidden|submit|button|reset|image|search|password)$/i;
   function collectControls(root, out = []) {
-    out.push(...root.querySelectorAll("input, textarea, select, [contenteditable='true'], [role='combobox'], button[aria-haspopup='listbox']"));
+    out.push(...root.querySelectorAll("input, textarea, select, [contenteditable='true'], [role='combobox'], button[aria-haspopup='listbox'], [role='button'][aria-haspopup='listbox'], [role='radiogroup'], [role='listbox'][tabindex], .MuiSelect-select, .ant-select-selector"));
     root.querySelectorAll("*").forEach((h) => { if (h.shadowRoot) collectControls(h.shadowRoot, out); });
     return out;
+  }
+  function isChoiceChecked(el) {
+    return Boolean(el?.checked || el?.getAttribute?.("aria-checked") === "true" || el?.getAttribute?.("aria-pressed") === "true");
   }
   function scan(root = formRoot()) {
     const doc = root.ownerDocument || document;
     const out = []; const radios = new Map(); const seen = new Set();
     const all = collectControls(root, []);
+    const controlledIds = new Set(all.flatMap((e) => (e.getAttribute("aria-controls") || e.getAttribute("aria-owns") || "").split(/\s+/)).filter(Boolean));
     const rootIsBody = root === doc.body;
     for (const el of all) {
       if (seen.has(el) || el.closest("#dot-apply-panel-host")) continue; seen.add(el);
       const tag = el.tagName.toLowerCase(); const type = (el.getAttribute("type") || "").toLowerCase();
+      const role = (el.getAttribute("role") || "").toLowerCase();
       if (tag === "input" && SKIP_TYPES.test(type)) continue;
-      if (el.getAttribute("role") === "searchbox") continue;
+      if (role === "searchbox") continue;
+      if (el.closest("lyte-search, lyte-drop-box, .lyteSearchInput")) continue;
       if (rootIsBody && el.closest("header, nav, [role='banner'], [role='navigation'], [role='search']")) continue;
-      if (el.disabled || el.readOnly && type !== "file" && el.getAttribute("role") !== "combobox") continue;
+      if (el.disabled || el.getAttribute("aria-disabled") === "true" || (el.readOnly && type !== "file" && role !== "combobox" && role !== "listbox" && !el.getAttribute("aria-haspopup"))) continue;
       if (/search|captcha|g-recaptcha|newsletter|coupon/i.test(`${el.name} ${el.id} ${el.className}`) && !/location|skill/i.test(`${el.name} ${el.id} ${el.getAttribute("aria-label") || ""}`)) continue;
       if (!visible(el)) continue;
+      // Skip popup listboxes owned by another combobox (e.g., Zoho/React-Select popups) — only keep standalone listbox triggers (Google Forms).
+      if (role === "listbox" && ((el.id && controlledIds.has(el.id)) || el.closest("[role=combobox],lyte-dropdown,.select__menu,.MuiPopover-root,.ant-select-dropdown"))) continue;
+      // ARIA radiogroup (Google Forms, Ashby, Radix, Keka, Wellfound): non-<input> [role="radio"] or [aria-pressed] buttons.
+      if (role === "radiogroup") {
+        if (el.querySelector("input[type=radio]")) continue;   // native radio inputs are handled by the input loop below
+        const ariaRadios = [...el.querySelectorAll("[role=radio],button[aria-pressed]")].filter((g) => visible(g) && g.getAttribute("aria-disabled") !== "true");
+        if (ariaRadios.length >= 2) {
+          const info = labelInfo(el, doc);
+          const q = info.label;
+          const options = ariaRadios.map((g) => clean(g.getAttribute("aria-label") || g.getAttribute("data-value") || labelTextOf(g)));
+          if (q && options.some(Boolean)) {
+            out.push({ el: ariaRadios[0], group: ariaRadios, kind: "radio", label: q, labelSource: info.source, name: el.id || "", required: el.getAttribute("aria-required") === "true", options });
+          }
+        }
+        continue;
+      }
       const groupContainer = type === "checkbox" ? el.closest("fieldset,[role=group]") : null;
       const groupName = groupContainer ? clean(byIds(groupContainer.getAttribute("aria-labelledby") || "", doc) ||
         groupContainer.getAttribute("aria-label") || textOf(groupContainer.querySelector(":scope > legend"))) : "";
@@ -294,9 +333,10 @@
         }
         continue;
       }
+      if (el.matches(".ant-select-selector") && el.querySelector("input[role=combobox]")) continue;
       let kind = tag === "select" ? "select" : tag === "textarea" ? "textarea" : el.isContentEditable && tag !== "input" ? "contenteditable"
         : type === "file" ? "file" : type === "checkbox" ? "checkbox" : type === "date" ? "date" : type === "number" ? "number"
-        : (el.getAttribute("role") === "combobox" || el.getAttribute("aria-autocomplete") === "list" || tag === "button") ? "combobox" : "text";
+        : (role === "combobox" || role === "listbox" || el.getAttribute("aria-haspopup") === "listbox" || el.getAttribute("aria-autocomplete") === "list" || tag === "button" || el.matches(".MuiSelect-select,.ant-select-selector")) ? "combobox" : "text";
       const hint = clean(byIds(el.getAttribute("aria-describedby") || "", doc));
       const info = labelInfo(el, doc);
       const f = { el, kind, hint, label: info.label, labelSource: info.source, name: el.name || el.id || "", required: el.required || el.getAttribute("aria-required") === "true",
@@ -305,9 +345,11 @@
       if (kind === "select") f.options = [...el.options].filter((o) => o.value !== "" || o.text.trim()).map((o) => clean(o.text)).filter((t) => !PH_RX.test(t));
       if (kind === "file") f.accept = el.accept || "";
       if (tag === "select" && el.multiple) f.kind = "multiselect";
-      // Some tag widgets expose both an input and its combobox wrapper. Treat them as one control.
+      // Some tag/dropdown widgets expose both an input and its combobox wrapper. Treat them as one control.
       const combo = el.closest("[role=combobox]");
       if (combo && combo !== el && out.some((x) => x.el === combo && /^(skill|current it speciali|industry)/i.test(x.label))) continue;
+      const lyteDrop = tag === "input" && (el.id === "inputId" || !el.name) ? el.closest("lyte-dropdown,.crc-form-row") : null;
+      if (lyteDrop && out.some((x) => x.kind === "combobox" && lyteDrop.contains(x.el) && x.label && x.label === f.label)) continue;
       out.push(f);
     }
     return out;
@@ -359,7 +401,7 @@
     ["grad_year", /(graduation|passing|pass out|completion) ?(year|date)|year of (graduation|passing|passed out)|year passed out|\bbatch\b/],
     ["cgpa", /cgpa|\bgpa\b|percentage|\bgrade\b|\bmarks\b/],
     ["notice", /notice ?period|^notice$|how soon can you join|joining time|available to join in/],
-    ["start_date", /date available|availability date|available (start )?date|start date|earliest (start|join)|date (of|you can) join|available from|joining date|when can you start/],
+    ["start_date", /date available|availability date|available (start )?date|start date|earliest (start|join)|date (of|you can) join|available from|joining date|when can you (start|join)/],
     ["total_exp", /(total|overall|relevant)? ?(years? of )?(work |professional )?experience( in years)?$|how many years of (total |overall |relevant )?(work |professional )?experience( do you have)?\??$|^experience$|years of experience$|total exp/],
     ["current_company", /current (company|employer|organi[sz]ation)|present (company|employer)|company name|employer name|^company$|most recent employer/],
     ["current_title", /^occupation(?: title)?$|current (job )?(title|designation|role|position)|present designation|^job title$|^title$|designation|^headline$/],
@@ -408,6 +450,8 @@
       if (/063504\b/.test(attrs)) return "state";
       if (/063506\b|^\s*Country\s*$/i.test(attrs)) return "country";
       if (/169001\b/.test(attrs)) return "pincode";
+      // Zoho puts a country-code combobox immediately beside the Mobile/Phone input inside the same .crc-form-row
+      if (f.kind === "combobox" && /phone|mobile/i.test(lab) && f.el.closest(".crc-form-row")?.querySelector("input[type=text],input[type=tel]")) return "phone_code";
     }
     if (ac === "honorific-prefix") return "honorific";
     if (/\b(?:address-line[12]|street-address)\b/.test(ac)) return "address";
@@ -477,7 +521,7 @@
   function valueFor(kind, p, f, ctx = {}) {
     const [first, ...rest] = String(p.full_name || "").trim().split(/\s+/);
     const label = norm(f?.label || "");
-    const numericField = f && (f.kind === "number" || /\b(in )?(years|yrs|days|lpa|lakhs?|lacs?|inr|rs|numbers? only|numeric)\b/.test(label) || f.el?.inputMode === "numeric");
+    const numericField = f && (f.kind === "number" || /\b(in )?(years|yrs|days|lpa|lakhs?|lacs?|inr|rs|numbers? only|numeric)\b/.test(label) || f.el?.inputMode === "numeric" || Boolean(f.el?.closest?.("crux-number-component")) || (["current_ctc", "expected_ctc"].includes(kind) && Number.isInteger(f.maxLength) && f.maxLength > 0 && f.maxLength <= 20));
     switch (kind) {
       case "honorific": return p.honorific;
       case "first_name": return first;
@@ -618,6 +662,7 @@
     el.dispatchEvent(new InputEvent("input", { bubbles: true, data: value, inputType: "insertText" }));
     fire(el, "change"); el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "End" }));
     el.blur?.(); fire(el, "blur", "focusout");
+    if (el.value === value || norm(el.value) === norm(value)) return true;
     await sleep(10);
     return el.value === value || norm(el.value) === norm(value);
   }
@@ -636,7 +681,15 @@
   }
   async function clickChoice(group, options, want, kind) {
     const i = matchOption(options, want, kind); if (i < 0) return false;
-    const target = group[i]; if (target.checked) return options[i];
+    const target = group[i];
+    if (isChoiceChecked(target)) return options[i];
+    if (target.tagName !== "INPUT") {
+      target.scrollIntoView?.({ block: "nearest" });
+      realClick(target);
+      await sleep(60);
+      const hasAria = target.hasAttribute("aria-checked") || target.hasAttribute("aria-pressed");
+      return (!hasAria || isChoiceChecked(target)) ? options[i] : false;
+    }
     const lab = target.id ? target.ownerDocument.querySelector(`label[for="${CSS.escape(target.id)}"]`) : target.closest("label");
     (lab && visible(lab) ? lab : target).click();
     await sleep(30);
@@ -644,21 +697,67 @@
     return target.checked ? options[i] : false;
   }
   async function setCheckbox(el, on) { if (el.checked !== on) { (el.closest("label") || el).click(); await sleep(20); if (el.checked !== on) { el.checked = on; fire(el, "change"); } } return el.checked === on; }
-  function comboOptions(el) {
+  const POPUP_SEL = "[role=listbox],lyte-drop-box,.select__menu,.MuiPopover-root,.ant-select-dropdown:not(.ant-select-dropdown-hidden),.select2-results__options,.ng-dropdown-panel,.p-dropdown-panel,.p-autocomplete-panel,[data-radix-popper-content-wrapper],[role=menu]";
+  const OPT_SEL = "[role=option],lyte-drop-item,.MuiMenuItem-root,.ant-select-item-option,.select2-results__option,.ng-option,.p-dropdown-item,.p-autocomplete-item,[data-radix-collection-item],[role=menuitem],[role=menuitemradio],[id*=react-select][id*=option]";
+  function visiblePopups(doc) { return [...doc.querySelectorAll(POPUP_SEL)].filter(visible); }
+  function comboOptions(el, beforeOpen = null) {
     const doc = el.ownerDocument;
     const lbId = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
-    const lb = (lbId && doc.getElementById(lbId)) || [...doc.querySelectorAll("[role=listbox]")].filter(visible).pop();
-    return lb ? [...lb.querySelectorAll("[role=option]")].filter(visible) : [...doc.querySelectorAll(".select__menu [class*=option], [id*=react-select][id*=option]")].filter(visible);
+    const controlled = lbId ? doc.getElementById(lbId) : null;
+    if (controlled && visible(controlled)) {
+      const inside = [...controlled.querySelectorAll(OPT_SEL)].filter(visible);
+      if (inside.length) return inside;
+    }
+    if (el.getAttribute("role") === "listbox") {
+      const inside = [...el.querySelectorAll(OPT_SEL)].filter(visible);
+      if (inside.length) return inside;
+    }
+    const popups = visiblePopups(doc);
+    // Prefer a popup that opened AFTER clicking this trigger so we never read a previous dropdown's fading menu.
+    const fresh = beforeOpen ? popups.filter((p) => !beforeOpen.has(p)) : [];
+    const lb = fresh.pop() || popups.pop();
+    if (lb) {
+      const inside = [...lb.querySelectorAll(OPT_SEL)].filter(visible);
+      if (inside.length) return inside;
+    }
+    return [...doc.querySelectorAll(`.select__menu [class*=option], ${OPT_SEL}`)].filter(visible);
   }
-  async function pickFrom(el, want, kind, rounds) {
-    for (let t = 0; t < rounds; t++) {
-      await sleep(120);
-      const opts = comboOptions(el);
+  function findPopupSearchInput(el, beforeOpen = null) {
+    const doc = el.ownerDocument;
+    const popups = visiblePopups(doc);
+    const fresh = beforeOpen ? popups.filter((p) => !beforeOpen.has(p)) : [];
+    const containers = [...fresh, ...popups, el.closest("lyte-dropdown,.select,.ant-select,ng-select,.select2-container")].filter(Boolean);
+    for (const c of containers) {
+      const inp = [...c.querySelectorAll("input[type=text],input[type=search],input:not([type])")].find((i) => i !== el && visible(i) && !i.disabled && !i.readOnly);
+      if (inp) return inp;
+    }
+    return null;
+  }
+  async function pickFrom(el, want, kind, rounds, beforeOpen = null) {
+    let seenOpts = 0;
+    const maxPolls = Math.max(rounds, 16);
+    for (let t = 0; t < maxPolls; t++) {
+      await sleep(t === 0 ? 20 : 25);
+      const opts = comboOptions(el, beforeOpen);
       if (opts.length) {
+        seenOpts++;
         const texts = opts.map((o) => textOf(o));
         const i = matchOption(texts, want, kind);
-        if (i >= 0) { opts[i].scrollIntoView?.({ block: "nearest" }); realClick(opts[i]); await sleep(80); return texts[i]; }
-        if (t >= 3) return null;      // options are showing, none fits
+        if (i >= 0) {
+          const hit = opts[i];
+          hit.scrollIntoView?.({ block: "nearest" });
+          realClick(hit);
+          await sleep(40);
+          // Fallback to native .click() if synthetic pointer/mouse events didn't close/commit the dropdown.
+          if (hit.isConnected && visible(hit)) { hit.click(); await sleep(40); }
+          // Wait briefly for the popup to close so the next dropdown never reads a fading menu.
+          for (let w = 0; w < 5 && hit.isConnected && visible(hit); w++) await sleep(20);
+          return texts[i];
+        }
+        if (seenOpts >= 3) {
+          el._dotPeekedOptions = [...new Set(texts.map(clean).filter((x) => x && !COMBO_PH.test(x) && !PH_RX.test(x)))].slice(0, 60);
+          return null;      // options are showing, none fits — cached for zero-reopen fallback
+        }
       }
     }
     return null;
@@ -750,7 +849,86 @@
       }
       return opts.filter((o) => (o.el.selected ?? o.el.checked) && !PH_RX.test(o.text)).map((o) => o.text).join(", ") || false;
     }
-    if (f.kind !== "combobox") return false;
+    if (f.kind !== "combobox") {
+      // Zoho Recruit <rec-skills-component> / <skills-tag> (#addSkills) and similar type-and-click skill tag inputs.
+      // Zoho renders suggestions in a document-level portal (ul.skl-suggested-skill li), outside rec-skills-component!
+      if (f.el?.closest?.("rec-skills-component,skills-tag") || f.el?.classList?.contains("skillset-input")) {
+        const el = f.el;
+        const doc = el.ownerDocument;
+        const host = el.closest("rec-skills-component,skills-tag,.crc-form-field") || el.parentElement;
+        const readChips = () => {
+          const zohoChips = [...(host?.querySelectorAll?.("ul.skl-selected-skill li.skl-selected-skill-li span") || [])]
+            .map((n) => clean(textOf(n))).filter(Boolean);
+          if (zohoChips.length) return zohoChips;
+          return [...(host?.querySelectorAll?.("lyte-tag-item,.skill-chip,.tag,[data-selected-tag],.skills-chip,span.skill-name") || [])]
+            .filter((n) => !n.contains(el))
+            .map((n) => clean(textOf(n)).replace(/\s*[×✕✖]$/, "").trim())
+            .filter((t) => t && t.length <= 40);
+        };
+        const existingChips = readChips();
+        const existingKeys = new Set(existingChips.map(keyOf));
+        const added = [...existingChips];
+        const SKILL_SUGG_SEL = "ul.skl-suggested-skill li, [role=option], .MuiAutocomplete-option, .ant-select-item-option, .ng-option, .select2-results__option, .sugg-item, .skill-suggestion";
+        el.scrollIntoView?.({ block: "nearest" });
+        for (const skill of cleanList.slice(0, 12)) {
+          const wantKey = keyOf(skill);
+          if (existingKeys.has(wantKey)) continue;
+          const beforeCount = readChips().length;
+          const qPrefix = norm(skill).slice(0, Math.min(4, norm(skill).length));
+          el.focus?.();
+          nativeSet(el, "");
+          fire(el, "input");
+          nativeSet(el, skill);
+          el.dispatchEvent(new InputEvent("input", { bubbles: true, data: skill, inputType: "insertText" }));
+          el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: skill.at(-1) || "a" }));
+          // Wait for async portal suggestions for THIS skill (ignore stale items left over from the previous skill!).
+          let hit = null;
+          let freshSeen = 0;
+          for (let p = 0; p < 28; p++) {
+            await sleep(35);
+            const items = [...doc.querySelectorAll(SKILL_SUGG_SEL)].filter((n) => visible(n) && !n.closest("ul.skl-selected-skill"));
+            if (!items.length) continue;
+            const exact = items.find((o) => keyOf(textOf(o)) === wantKey);
+            if (exact) { hit = exact; break; }
+            if (qPrefix && items.some((o) => norm(textOf(o)).includes(qPrefix))) {
+              freshSeen++;
+              if (freshSeen >= 4) break;   // fresh results for this query loaded, none is an exact/alias match
+            }
+          }
+          if (hit) {
+            hit.scrollIntoView?.({ block: "nearest" });
+            realClick(hit);
+            await sleep(35);
+            if (readChips().length <= beforeCount && hit.isConnected && visible(hit)) { hit.click(); await sleep(35); }
+          } else {
+            el.focus?.();
+            el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter", keyCode: 13, which: 13 }));
+            el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Enter", keyCode: 13, which: 13 }));
+          }
+          let confirmed = false;
+          for (let p = 0; p < 8; p++) {
+            await sleep(25);
+            const nowChips = readChips();
+            if (nowChips.length > beforeCount || nowChips.some((c) => keyOf(c) === wantKey)) { confirmed = true; break; }
+            if (!el.value && !hit) { confirmed = true; break; }
+          }
+          if (confirmed) {
+            added.push(skill);
+            existingKeys.add(wantKey);
+          } else if (el.value) {
+            nativeSet(el, "");
+            fire(el, "input");
+          }
+        }
+        if (el.value) { nativeSet(el, ""); fire(el, "input"); }
+        el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+        el.blur?.();
+        const finalChips = readChips();
+        const out = finalChips.length ? finalChips : [...new Set(added)];
+        return out.length ? out.join(", ") : false;
+      }
+      return false;
+    }
     const el = f.el;
     const { widget } = comboScope(el);
     const openButton = widget.querySelector("lyte-drop-button") || widget.querySelector("[role=combobox][aria-controls],[aria-haspopup=listbox]") || el;
@@ -802,24 +980,66 @@
     (input || el).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
     return [...choices.values()].join(", ") || false;
   }
-  /** Custom dropdowns: Greenhouse react-select, Workday button listboxes, LinkedIn/Lever typeaheads, Ashby comboboxes.
-      Open it and pick from the full list first; only type to filter when nothing fits (long or search-as-you-type lists). */
+  /** Custom dropdowns: Greenhouse react-select, Workday button listboxes, Zoho Lyte, Select2, ng-select, MUI/Ant/Radix, LinkedIn/Lever typeaheads, Ashby comboboxes.
+      Open it and pick from the newly opened list first; if nothing fits and a search input exists (either the control itself or inside the popup), type to filter and click the match. */
   async function setCombo(el, want, kind) {
-    const isButton = el.tagName === "BUTTON";
-    const before = el.value;
+    const doc = el.ownerDocument;
+    const isInput = el.tagName === "INPUT" || el.tagName === "TEXTAREA";
+    const before = isInput ? el.value : "";
+    delete el._dotPeekedOptions;
     const lyteButton = el.closest("lyte-dropdown")?.querySelector("lyte-drop-button");
-    realClick(lyteButton || el);
-    let got = await pickFrom(el, want, kind, 6);
-    if (got == null && !isButton) {
-      const typed = /^(yes|no)$/i.test(String(want)) || kind === "race" || kind === "veteran" || kind === "disability" ? "" : String(want).split(",")[0];
-      if (typed) {
-        nativeSet(el, typed); el.dispatchEvent(new InputEvent("input", { bubbles: true, data: typed, inputType: "insertText" })); el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" }));
-        got = await pickFrom(el, want, kind, 20);
+    const zohoAutoInput = el.tagName !== "INPUT" ? el.closest("crux-text-component,.crc-form-autocomplete")?.querySelector("input[type=text]:not([disabled]):not([readonly])") : null;
+    if (zohoAutoInput && visible(zohoAutoInput)) {
+      const cleanVal = String(want).split(",")[0].trim();
+      const beforeAuto = new Set(visiblePopups(doc));
+      zohoAutoInput.focus?.();
+      nativeSet(zohoAutoInput, cleanVal);
+      zohoAutoInput.dispatchEvent(new InputEvent("input", { bubbles: true, data: cleanVal, inputType: "insertText" }));
+      zohoAutoInput.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: cleanVal.at(-1) || "a" }));
+      const picked = await pickFrom(zohoAutoInput, want, kind, 8, beforeAuto);
+      if (picked) return picked;
+      fire(zohoAutoInput, "change");
+      zohoAutoInput.blur?.(); fire(zohoAutoInput, "blur", "focusout");
+      if (zohoAutoInput.value && norm(zohoAutoInput.value) === norm(cleanVal)) return cleanVal;
+    }
+    const beforeOpen = new Set(visiblePopups(doc));
+    const trigger = lyteButton || el;
+    trigger.scrollIntoView?.({ block: "nearest" });
+    realClick(trigger);
+    let got = await pickFrom(el, want, kind, 16, beforeOpen);
+    if (got == null && lyteButton && !comboOptions(el, beforeOpen).length && !el._dotPeekedOptions?.length) {
+      // Zoho Lyte can swallow the first click to dismiss an earlier menu; click once more if no options opened.
+      realClick(lyteButton);
+      got = await pickFrom(el, want, kind, 16, beforeOpen);
+    }
+    if (got == null) {
+      const typed = /^(yes|no)$/i.test(String(want)) || kind === "race" || kind === "veteran" || kind === "disability" ? "" : String(want).split(",")[0].trim();
+      const searchEl = isInput ? el : findPopupSearchInput(el, beforeOpen);
+      if (typed && searchEl) {
+        searchEl.focus?.();
+        nativeSet(searchEl, "");
+        fire(searchEl, "input");
+        nativeSet(searchEl, typed);
+        searchEl.dispatchEvent(new InputEvent("input", { bubbles: true, data: typed, inputType: "insertText" }));
+        searchEl.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: typed.at(-1) || "a" }));
+        searchEl.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" }));
+        got = await pickFrom(el, want, kind, 28, beforeOpen);
+        if (got == null && searchEl !== el && searchEl.value) {
+          nativeSet(searchEl, "");
+          fire(searchEl, "input");
+        }
       }
     }
     if (got != null) return got;
     el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
-    if (!isButton && el.value !== before) { nativeSet(el, before || ""); el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" })); }   // don't leave our search text behind
+    if (lyteButton) {
+      await sleep(25);
+      if (comboOptions(el, beforeOpen).length) { realClick(lyteButton); await sleep(25); }
+      doc.body?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      doc.body?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      for (let w = 0; w < 4 && comboOptions(el, beforeOpen).length; w++) await sleep(20);
+    }
+    if (isInput && el.value !== before) { nativeSet(el, before || ""); el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" })); }   // don't leave our search text behind
     el.blur?.();
     return false;
   }
@@ -851,22 +1071,36 @@
     }
     return false;
   }
-  /** Read a custom dropdown's choices without choosing (so the AI can pick one): open, read role=option, close. */
+  /** Read a custom dropdown's choices without choosing (so the AI can pick one): reuse cached options if already peeked, else open, read, close. */
   async function peekOptions(el) {
-    const doc = el.ownerDocument; const before = new Set([...doc.querySelectorAll("[role=listbox]")].filter(visible));
-    realClick(el); let texts = [];
-    for (let t = 0; t < 10 && !texts.length; t++) {
-      await sleep(100);
-      const lbId = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
-      const lb = (lbId && doc.getElementById(lbId)) || [...doc.querySelectorAll("[role=listbox]")].filter((x) => visible(x) && !before.has(x)).pop();
-      if (lb) texts = [...lb.querySelectorAll("[role=option]")].map(textOf).filter(Boolean);
+    if (el._dotPeekedOptions?.length) return el._dotPeekedOptions.slice(0, 60);
+    const doc = el.ownerDocument;
+    const beforeOpen = new Set(visiblePopups(doc));
+    const lyteButton = el.closest?.("lyte-dropdown")?.querySelector("lyte-drop-button");
+    const trigger = lyteButton || el;
+    trigger.scrollIntoView?.({ block: "nearest" });
+    realClick(trigger);
+    let texts = [];
+    for (let t = 0; t < 16 && !texts.length; t++) {
+      await sleep(t === 0 ? 20 : 25);
+      if (t === 6 && lyteButton && !comboOptions(el, beforeOpen).length) realClick(lyteButton);
+      const opts = comboOptions(el, beforeOpen);
+      if (opts.length) texts = opts.map(textOf).map(clean).filter((x) => x && !COMBO_PH.test(x) && !PH_RX.test(x));
     }
     el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
-    await sleep(60);
-    const lbId = el.getAttribute("aria-controls"); const still = lbId && doc.getElementById(lbId);
-    if (still && visible(still) && el.tagName === "BUTTON") realClick(el);
+    await sleep(25);
+    if (lyteButton) {
+      if (comboOptions(el, beforeOpen).length) { realClick(lyteButton); await sleep(25); }
+      doc.body?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      doc.body?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    } else {
+      const lbId = el.getAttribute("aria-controls"); const still = lbId && doc.getElementById(lbId);
+      if (still && visible(still) && (el.tagName === "BUTTON" || el.getAttribute("role") === "listbox")) realClick(el);
+    }
     el.blur?.();
-    return texts.slice(0, 60);
+    const unique = [...new Set(texts)].slice(0, 60);
+    if (unique.length) el._dotPeekedOptions = unique;
+    return unique;
   }
   async function setFile(el, file) {
     const dt = new DataTransfer(); dt.items.add(file);
@@ -889,11 +1123,22 @@
     if (/b[. ]?tech|bachelor|undergraduate|\bdegree program\b|university|college/.test(t)) return "university";
     return "";
   }
+  const COMBO_PH = /^(select|choose|please select|no selection|make a selection|— make|-+|—+|none selected|-?\s*none\s*-?|month|year|day|\s*)$/i;
   function visibleValue(f) {
     if (f.kind === "select") return selectedText(f.el);
-    if (f.kind === "checkbox") return f.el.checked;
-    if (f.kind === "radio" || f.kind === "checkgroup") return f.group.some((g) => g.checked);
+    if (f.kind === "checkbox") return isChoiceChecked(f.el);
+    if (f.kind === "radio" || f.kind === "checkgroup") return f.group.some(isChoiceChecked);
     if (f.kind === "contenteditable") return textOf(f.el);
+    if (f.kind === "combobox") {
+      if (f.el.value) return f.el.value;
+      const inner = f.el.tagName !== "INPUT" ? f.el.querySelector("input:not([type=hidden]),textarea") : null;
+      if (inner?.value) return inner.value;
+      if (f.el.tagName !== "INPUT" && !f.el.closest("lyte-multiselect,lyte-tag,[aria-multiselectable=true]")) {
+        const t = clean(textOf(f.el));
+        if (t && !COMBO_PH.test(t) && !/^(select|choose|please select|— make)/i.test(t) && t.length <= 80) return t;
+      }
+      return "";
+    }
     return f.el.value;
   }
   function inferRowSection(f, kind) {
@@ -904,11 +1149,22 @@
   }
   function rowIdentity(f, kind) {
     // Works across ALL Zoho Recruit tenants (not just one numeric prefix) and any indexed subform fields like <digits>_0, <digits>_1.
+    const ac = String(f.el?.getAttribute?.("aria-controls") || "");
+    const durMatch = ac.match(/^cxdby-(\d+)_(\d+)_(from|to)_(month|year)$/i);
+    if (durMatch) {
+      const secEl = f.el?.closest(".Educational_Details,.Experience_Details,.crc-form-sec");
+      const secText = norm(`${secEl?.className || ""} ${textOf(secEl?.querySelector("h2,h3,.cw-section-title"))}`);
+      const section = /education/.test(secText) ? "education" : /experience|employment/.test(secText) ? "employment" : "";
+      if (section) return { section, key: `zoho:${section}:${durMatch[2]}` };
+    }
     const match = String(f.name || "").match(/^(\d{10,})_(\d+)$/);
     if (match) {
       const byPrefix = /^(?:4607900000002041(?:49|51|53|57))$/.test(match[1]) ? "education"
         : /^(?:4607900000002042(?:23|25|27|31))$/.test(match[1]) ? "employment" : "";
-      const section = byPrefix || inferRowSection(f, kind);
+      const secEl = f.el?.closest(".Educational_Details,.Experience_Details,.crc-form-sec");
+      const secText = norm(`${secEl?.className || ""} ${textOf(secEl?.querySelector("h2,h3,.cw-section-title"))}`);
+      const bySection = /education/.test(secText) ? "education" : /experience|employment/.test(secText) ? "employment" : "";
+      const section = byPrefix || bySection || inferRowSection(f, kind);
       if (section) return { section, key: `zoho:${section}:${match[2]}` };
     }
     const el = f.el?.closest("[data-education-row],[data-employment-row],[data-work-history-row],[data-repeatable-section],[data-automation-id*='workExperience'],[data-automation-id*='education'],[class*='education-row'],[class*='experience-row'],[class*='employment-row'],[class*='subform-row'],fieldset");
@@ -925,7 +1181,7 @@
     if (section === "education") {
       if (/currently pursuing/.test(label)) return "current";
       if (/start (?:month|year)|from (?:month|year)|^from$|^start date$/.test(label)) return "start_month";
-      if (/^end year$|end date|^to$/.test(label)) return "end_year";
+      if (/end (?:month|year)|to (?:month|year)|end date|^to$/.test(label)) return "end_year";
       return EDUC_FIELDS.has(kind) ? ({ college: "institution", degree: "qualification", major: "field", grad_year: "end_year", cgpa: "grade" })[kind] : undefined;
     }
     if (/^summary$|(?:role|job) (description|responsibilities)/.test(label)) return "summary";
@@ -1013,7 +1269,10 @@
           if (education && f.kind === "date" && key === "start_month") value = row.record?.start_date;
           if (education && f.kind === "date" && key === "end_year") value = row.record?.end_date;
           const datePart = /\bmonth\b/.test(dateLabel) ? "month" : /\byear\b/.test(dateLabel) ? "year" : "";
-          if (typeof value === "string" && /^(start|end)_month$/.test(key) && /^\d{4}-\d{2}$/.test(value)) {
+          if (education && key === "end_year" && datePart === "month" && /^\d{4}-\d{2}/.test(row.record?.end_date || "")) {
+            value = row.record.end_date.slice(0, 7);
+          }
+          if (typeof value === "string" && (/^(start|end)_month$/.test(key) || (education && key === "end_year")) && /^\d{4}-\d{2}$/.test(value)) {
             if (datePart === "year") value = value.slice(0, 4);
             if (datePart === "month") {
               const month = Number(value.slice(5, 7));
@@ -1080,7 +1339,7 @@
     for (const f of fields) {
       const kind = kinds.get(f);
       const it = { field: f, kind, value: undefined, source: null, status: "skip" };
-      const current = f.kind === "select" ? selectedText(f.el) : f.kind === "checkbox" ? f.el.checked : f.kind === "radio" || f.kind === "checkgroup" ? f.group.some((g) => g.checked) : f.kind === "file" ? f.el.files?.length > 0 : f.kind === "contenteditable" ? textOf(f.el) : f.el.value;
+      const current = f.kind === "file" ? f.el.files?.length > 0 : visibleValue(f);
       it.current = current;
       if (kind === "verify_cc" || /captcha|verification code|one time password|math problem|shown in the image/.test(norm(`${f.label} ${f.name}`))) {
         it.status = "check"; it.note = "Verification is left for you"; items.push(it); continue;
@@ -1095,7 +1354,7 @@
         else { it.status = "check"; it.note = decision.note; }
         items.push(it); continue;
       }
-      if (LIST_FIELDS.has(kind) && f.kind !== "textarea" && (CHOICE(f.kind) || f.kind === "multiselect")) {
+      if (LIST_FIELDS.has(kind) && f.kind !== "textarea" && (CHOICE(f.kind) || f.kind === "multiselect" || f.el?.closest?.("rec-skills-component,skills-tag") || f.el?.classList?.contains("skillset-input"))) {
         const want = listValues(kind, f, profile);
         if (want.length) { it.status = "fill"; it.source = "profile"; it.value = want; it.aliases = profile.skill_aliases; }
         else { it.status = "check"; it.note = "No verified entries in Settings"; }
@@ -1133,7 +1392,7 @@
         it.value = v; it.source = "profile";
         if (current && (f.kind === "radio" || f.kind === "checkgroup")) {
           // a choice is already made (by you or the site): never flip it; flag it if it disagrees with your profile
-          const chosen = f.group.findIndex((g) => g.checked);
+          const chosen = f.group.findIndex(isChoiceChecked);
           const same = matchOption(f.options, v, kind) === chosen;
           it.status = same ? "ok-existing" : "check"; it.shown = f.options[chosen];
           if (!same) it.note = `Already chosen: “${f.options[chosen]}”. Your profile says “${v}”`;
@@ -1150,7 +1409,7 @@
       }
       // unknown or questions -> AI (ONLY if it has a real human-readable question label, never opaque IDs or banners)
       if (f.kind === "file" || f.kind === "checkbox") { it.status = f.required ? "check" : "skip"; items.push(it); continue; }
-      if (current) { it.status = "ok-existing"; if (f.kind === "radio" || f.kind === "checkgroup") it.shown = f.options[f.group.findIndex((g) => g.checked)]; items.push(it); continue; }
+      if (current) { it.status = "ok-existing"; if (f.kind === "radio" || f.kind === "checkgroup") it.shown = f.options[f.group.findIndex(isChoiceChecked)]; items.push(it); continue; }
       if (needsCustomQuestion(it)) {
         if (f.required || f.kind === "textarea" || f.kind === "contenteditable" || CHOICE(f.kind)) {
           it.status = "check";
@@ -1318,7 +1577,8 @@
       const h1 = pick(["h1", "[role='heading'][aria-level='1']"]);
       if (h1 && !isBannerText(h1)) jobTitle = h1;
     }
-    // Try splitting "Job Title at Company" / "Job Title - Company" from og:title or document.title
+    // Try splitting "Job Title at Company" / "Company - Job Title" / "Job Title - Company" from og:title or document.title
+    const hostCompany = extractHostCompany(loc);
     const titleStr = ogTitle || clean(doc.title || "");
     if ((!company || !jobTitle) && titleStr) {
       const atMatch = titleStr.match(/^(.+?)\s+(?:at|@)\s+([^|\-–—]+?)(?:\s*[|\-–—].*)?$/i);
@@ -1328,13 +1588,16 @@
       } else {
         const parts = titleStr.split(/\s*[|–—]\s*|\s+-\s+/).map(clean).filter(Boolean);
         if (parts.length >= 2) {
-          if (!jobTitle && parts[0].length <= 100 && !/^(apply|careers?|jobs?)$/i.test(parts[0])) jobTitle = parts[0];
-          const last = parts[parts.length - 1].replace(/\b(careers?|jobs?|hiring|portal|recruiting|apply)\b/gi, "").trim();
-          if (!company && last.length >= 2 && !/^(linkedin|indeed|greenhouse|lever|workday|ashby|zoho|oracle|google forms|wellfound|naukri|icims|taleo)$/i.test(last)) company = last;
+          const slug = (s) => norm(s).replace(/[^a-z0-9]/g, "");
+          const hostSlug = slug(hostCompany);
+          const firstIsCompany = (hostSlug.length >= 3 && (slug(parts[0]) === hostSlug || slug(parts[0]).includes(hostSlug) || hostSlug.includes(slug(parts[0])))) || plat === "lever" || plat === "zoho";
+          const candJob = firstIsCompany ? parts[1] : parts[0];
+          const candCo = (firstIsCompany ? parts[0] : parts[parts.length - 1]).replace(/\b(careers?|jobs?|hiring|portal|recruiting|apply)\b/gi, "").trim();
+          if (!jobTitle && candJob && candJob.length <= 100 && !/^(apply|careers?|jobs?)$/i.test(candJob)) jobTitle = candJob;
+          if (!company && candCo.length >= 2 && !/^(linkedin|indeed|greenhouse|lever|workday|ashby|zoho|oracle|google forms|wellfound|naukri|icims|taleo)$/i.test(candCo)) company = candCo;
         }
       }
     }
-    const hostCompany = extractHostCompany(loc);
     if (!company && hostCompany) company = hostCompany;
     if (!reqId) {
       const m = `${loc.pathname} ${loc.search}`.match(/\b(\d{6,})\b/);
@@ -1371,5 +1634,50 @@
     } catch { return ""; }
   }
 
-  globalThis.DotCore = { norm, clean, dedupe, platform, formRoot, labelFor, labelInfo, isOpaqueLabel, isBannerText, needsCustomQuestion, scan, classify, valueFor, matchOption, phoneParts, plan, apply, questionsFor, questionFor, canAsk, questionText, extractPageContext, capture, setFile, peekOptions, sleep, visible, textOf };
+  /** Non-sensitive profile picklists that can fall back to Ask dot when the employer uses custom option labels (e.g., "Junior Full Stack Developer"). */
+  const PICKLIST_AI_FALLBACK = new Set(["current_title", "industries", "hear_about", "degree", "major", "notice", "total_exp", "relocate", "onsite_ok", "work_auth", "sponsorship", "languages"]);
+  function canFallbackPicklist(item) {
+    return Boolean(item && CHOICE(item.field?.kind) && item.kind && PICKLIST_AI_FALLBACK.has(item.kind) && !needsCustomQuestion(item));
+  }
+
+  /** Safely click "+ Add" inside empty Education / Experience sections so one-click Start fills repeating history rows automatically. */
+  async function expandEmptyHistorySections(root = formRoot(), profile = {}) {
+    let addedEdu = 0, addedExp = 0;
+    const DANGER = /submit|save|next|continue|apply|delete|remove|cancel|login|sign/i;
+    const eduCount = Math.min(3, (profile?.education_history || []).filter((r) => r?.institution && !/\bnptel\b/i.test(`${r.institution} ${r.qualification || ""}`)).length);
+    const empCount = Math.min(3, (profile?.employment_history || []).filter((r) => r?.company).length);
+    const tryExpand = async (containerSels, addTextRx, count) => {
+      if (!count) return 0;
+      const secs = [...root.querySelectorAll(containerSels)].filter(visible);
+      for (const sec of secs) {
+        const existingInputs = [...sec.querySelectorAll("input:not([type=hidden]),textarea,select")].filter(visible);
+        if (existingInputs.length > 0) continue;   // rows already exist — never add duplicates
+        const btn = sec.querySelector("button.tabular-group-add")
+          || [...sec.querySelectorAll("button,a,lyte-button")].find((b) => {
+            if (!visible(b) || b.disabled) return false;
+            const t = clean(textOf(b) || b.getAttribute("aria-label") || "");
+            return t && t.length <= 40 && addTextRx.test(t) && !DANGER.test(t);
+          });
+        if (!btn) continue;
+        let clicked = 0;
+        for (let i = 0; i < count; i++) {
+          if (!btn.isConnected || btn.disabled) break;
+          const beforeCount = sec.querySelectorAll("input:not([type=hidden]),textarea,select").length;
+          btn.click();
+          clicked++;
+          for (let p = 0; p < 12; p++) {
+            await sleep(20);
+            if (sec.querySelectorAll("input:not([type=hidden]),textarea,select").length > beforeCount) break;
+          }
+        }
+        if (clicked) { await sleep(30); return clicked; }
+      }
+      return 0;
+    };
+    addedEdu = await tryExpand(".Educational_Details,[data-automation-id*='education' i],[data-section='education']", /^\+?\s*add(\s+(educational|education|school|degree|another))?(\s+details)?$/i, eduCount);
+    addedExp = await tryExpand(".Experience_Details,[data-automation-id*='workExperience' i],[data-section='experience']", /^\+?\s*add(\s+(work|employment|experience|another))?(\s+details)?$/i, empCount);
+    return { addedEdu, addedExp };
+  }
+
+  globalThis.DotCore = { norm, clean, dedupe, platform, formRoot, labelFor, labelInfo, isOpaqueLabel, isBannerText, needsCustomQuestion, scan, classify, valueFor, matchOption, phoneParts, plan, apply, questionsFor, questionFor, canAsk, questionText, canFallbackPicklist, expandEmptyHistorySections, extractPageContext, capture, setFile, peekOptions, sleep, visible, visibleValue, textOf };
 })();
