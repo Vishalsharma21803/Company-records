@@ -14,7 +14,50 @@
     if (n >= 2 && n % 2 === 0 && words.slice(0, n / 2).join(" ") === words.slice(n / 2).join(" ")) return words.slice(0, n / 2).join(" ");
     return s;
   }
-  const textOf = (el) => (el ? dedupe((el.innerText ?? el.textContent ?? "").replace(/\s+/g, " ")) : "");
+  const ICON_NOISE_SEL = "[aria-hidden='true'],.material-icons,.material-symbols-outlined,.material-symbols-rounded,.google-symbols,svg,script,style";
+  function visibleText(el, stripControls = false) {
+    if (!el) return "";
+    let out = "";
+    const walk = (node) => {
+      if (node.nodeType === 3) { out += node.nodeValue || ""; return; }
+      if (node.nodeType !== 1) return;
+      if (node.matches?.(ICON_NOISE_SEL)) return;
+      if (stripControls && node.matches?.("input,select,textarea,button")) return;
+      try {
+        const cs = getComputedStyle(node);
+        if (cs.display === "none" || cs.visibility === "hidden") return;
+      } catch { /* detached */ }
+      for (const child of node.childNodes) walk(child);
+      if (node.matches?.("div,p,li,br,tr,td,th,h1,h2,h3,h4,h5,h6,label,legend")) out += " ";
+    };
+    walk(el);
+    return dedupe(out.replace(/\s+/g, " "));
+  }
+  const textOf = (el) => {
+    if (!el) return "";
+    if (el.querySelector && el.querySelector(ICON_NOISE_SEL)) return visibleText(el, false);
+    return dedupe((el.innerText ?? el.textContent ?? "").replace(/\s+/g, " "));
+  };
+  // Strip nested form controls, hidden elements, and UI icon ligatures when reading a container's label text.
+  function labelTextOf(el) {
+    if (!el) return "";
+    if (el.querySelector && el.querySelector(`input,select,textarea,button,${ICON_NOISE_SEL}`)) return clean(visibleText(el, true));
+    return clean(textOf(el));
+  }
+  const OPAQUE_RX = /^(?:(?:rec[\s_-]?form|field|input|control|question|item|text(?:area)?|select|box|col|row|el|elem|id|uid|ctrl|answer|q|f)[\s_#-]*\d+(?:[\s_-]+\d+)*|[0-9a-f]{8}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{12}|\d{4,}|[a-z]{1,4}[\s_-]?\d{6,}|inputid|fieldid|untitled|insert|search|login|log in|sign in|username|user id|suffix|name suffix|select|choose|select an option|no selection|none|n\/a|other)$/i;
+  const BANNER_RX = /fields marked\s*\*?\s*are required|required fields are marked|find your dream job|^\s*apply:\s+.{15,}|^\s*apply now\b/i;
+  const GENERIC_PH_RX = /^(select|choose|please select|no selection|select an option|--|enter\b|type here|write here|type your|enter your|input\b|search\b|insert\b|mm\/dd\/yyyy|dd\/mm\/yyyy|yyyy-mm-dd|e\.?g\.?)/i;
+  const isOpaqueLabel = (s) => {
+    const t = clean(s);
+    if (!t || t.length < 2) return true;
+    return OPAQUE_RX.test(t) || /\brec[\s_-]?form[\s_-]?\d{5,}/i.test(t);
+  };
+  const isBannerText = (s) => {
+    const t = clean(s);
+    return Boolean(t) && BANNER_RX.test(t);
+  };
+  const stripTrailingWidgetNoise = (s) => clean(String(s ?? "")
+    .replace(/\s*(?:select an option|make a selection|search|work_outline|arrow_drop_down|expand_more|keyboard_arrow_down)\s*$/i, ""));
   // Rendered = takes up space and no ancestor hides it. Steps of a multi-page form that aren't shown yet fail this.
   const shown = (el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; };
   const visible = (el) => {
@@ -47,7 +90,9 @@
     if (/shine\.com$/.test(h)) return "shine";
     if (/apna\.co$/.test(h)) return "apna";
     if (/hirist\.(tech|com)$/.test(h)) return "hirist";
-    if (/(^|\.)zohorecruit\.(com|eu|in|com\.au|ca|jp)$/.test(h)) return "zoho";
+    if (/(^|\.)zohorecruit\.(com|eu|in|com\.au|ca|jp)$/.test(h) || /\/jobs\/careers\/\d{8,}\//i.test(p)) return "zoho";
+    if (/oraclecloud\.com$/.test(h)) return "oracle";
+    if (/docs\.google\.com$/.test(h) && /\/forms\//.test(p)) return "google_forms";
     if (/glassdoor\./.test(h)) return "glassdoor";
     if (/icims\.com$/.test(h)) return "icims";
     if (/taleo\.net$/.test(h)) return "taleo";
@@ -65,57 +110,160 @@
   }
 
   // ---------------- label resolution ----------------
-  function byIds(ids, doc) { return ids.split(/\s+/).map((id) => doc.getElementById(id)).filter(Boolean).map(textOf).join(" "); }
+  function byIds(ids, doc) { return ids.split(/\s+/).map((id) => doc.getElementById(id)).filter(Boolean).map(labelTextOf).join(" "); }
   function chatQuestion(el) {      // Naukri chatbot: the question is the newest recruiter message, not text near the input
     const drawer = el.closest?.("[class*='chatbot_Drawer']"); if (!drawer) return "";
     const msgs = [...drawer.querySelectorAll(".botMsg, [class*='botItem'] [class*='msg']")]; return msgs.length ? textOf(msgs[msgs.length - 1]) : "";
   }
-  function labelFor(el, doc = document, individualChoice = false) {
-    const tries = [];
-    const chat = chatQuestion(el); if (chat) return clean(chat).slice(0, 400);
+  const FIELD_CONTROL_SEL = "input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([type=submit]):not([type=button]), select, textarea, [contenteditable='true']";
+  const SINGLE_FIELD_WRAPPER = "[class*='rec-form-field'],[class*='rec-form-row'],[class*='crc-form'],[class*='cw-field'],[class*='cw-row'],[class*='form-field'],[class*='form-group'],[class*='field-wrapper'],[class*='input-group'],[class*='question-row'],[role='listitem'],lyte-input,lyte-textarea,lyte-dropdown,oj-input-text,oj-text-area,oj-select-one,oj-select-single";
+  const STOP_BOUNDARY = "form,section,main,article,body,fieldset";
+  function usableLabel(raw) {
+    const t = stripTrailingWidgetNoise(raw);
+    if (!t || t.length < 2) return "";
+    if (/^(select|choose|please select|no selection|select an option|--|skill search)$/i.test(t)) return "";
+    if (isBannerText(t)) return "";
+    return t.slice(0, 400);
+  }
+  function geometryLabel(el) {
+    try {
+      const box = el.getBoundingClientRect();
+      if (!box || box.width === 0 || box.height === 0) return "";
+      let parent = el.parentElement;
+      if (parent && parent.children.length <= 1 && parent.parentElement && !parent.parentElement.matches(STOP_BOUNDARY)) parent = parent.parentElement;
+      if (!parent || parent.matches("body,main")) return "";
+      let best = null;
+      const candidates = parent.querySelectorAll("label,span,div,p,dt,th,strong,b,h3,h4,h5,lyte-label,oj-label,[role='heading']");
+      for (const c of candidates) {
+        if (c === el || c.contains(el) || el.contains(c)) continue;
+        if (c.matches?.("label[for]") && c.getAttribute("for") && c.getAttribute("for") !== el.id) continue;
+        if (c.querySelector("input,select,textarea,button")) continue;
+        const t = usableLabel(labelTextOf(c));
+        if (!t || t.length > 220 || isOpaqueLabel(t)) continue;
+        const r = c.getBoundingClientRect();
+        if (!r || r.width === 0 || r.height === 0) continue;
+        // Directly above (within 64px) with horizontal overlap
+        const above = r.bottom <= box.top + 6 && box.top - r.bottom <= 64 && r.right > box.left - 12 && r.left < box.right + 12;
+        // Directly to the left (within 240px) with vertical alignment
+        const left = r.right <= box.left + 8 && box.left - r.right <= 240 && Math.abs((r.top + r.bottom) / 2 - (box.top + box.bottom) / 2) <= 22;
+        if (!above && !left) continue;
+        const dist = above ? (box.top - r.bottom) : (box.left - r.right) + 10;
+        if (!best || dist < best.dist) best = { t, dist };
+      }
+      return best ? best.t : "";
+    } catch { return ""; }
+  }
+  function labelInfo(el, doc = document, individualChoice = false) {
+    const chat = chatQuestion(el);
+    if (chat) return { label: clean(chat).slice(0, 400), source: "chat" };
     const rn = el.getRootNode?.(); if (rn && rn !== doc && rn.getElementById) doc = rn;   // inputs inside open shadow roots
+    const tries = [];
     const lb = el.getAttribute("aria-labelledby"); if (lb) tries.push(byIds(lb, doc));
-    if (el.id) { try { const l = doc.querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l) tries.push(textOf(l)); } catch { /* bad id */ } }
-    const wrap = el.closest("label"); if (wrap) tries.push(textOf(wrap).replace(textOf(el), ""));
+    if (el.id) { try { const l = doc.querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l) tries.push(labelTextOf(l)); } catch { /* bad id */ } }
+    const wrap = el.closest("label"); if (wrap) tries.push(labelTextOf(wrap));
     if (el.getAttribute("aria-label")) tries.push(el.getAttribute("aria-label"));
-    const fs = el.closest("fieldset"); if (!individualChoice && fs && (el.type === "radio" || el.type === "checkbox")) { const lg = fs.querySelector("legend"); if (lg) tries.unshift(textOf(lg)); }
-    const auto = el.getAttribute("data-automation-id") || el.closest("[data-automation-id]")?.getAttribute("data-automation-id");
-    const first = tries.map(clean).find((t) => t && t.length > 1 && !/^(select|choose|please select|--)/i.test(t));
-    if (first) return first.slice(0, 400);
-    // nearest heading-like text before the field (custom widgets: Ashby, Workday, Naukri chips)
+    // Custom web components (Zoho Lyte, Oracle JET, etc.) often store the field label on the host attribute
+    const customHost = el.closest("lyte-input,lyte-textarea,lyte-dropdown,oj-input-text,oj-text-area,oj-select-one,oj-select-single");
+    for (const a of ["lt-prop-label", "label-hint", "data-label", "data-field-label"]) {
+      const v = el.getAttribute(a) || customHost?.getAttribute(a);
+      if (v) tries.push(v);
+    }
+    const fs = el.closest("fieldset"); if (!individualChoice && fs && (el.type === "radio" || el.type === "checkbox")) { const lg = fs.querySelector("legend"); if (lg) tries.unshift(labelTextOf(lg)); }
+    const explicit = tries.map(usableLabel).find(Boolean);
+    if (explicit) return { label: explicit, source: "explicit" };
+
+    // Container-owned label BEFORE blind sibling climbing (fixes Zoho Recruit, Oracle JET, Google Forms, Bootstrap/Tailwind rows)
+    const td = el.closest("td");
+    const tr = td?.closest("tr");
+    if (tr && td) {
+      let prevCell = td.previousElementSibling;
+      while (prevCell) {
+        if (!prevCell.querySelector("input,select,textarea")) {
+          const t = usableLabel(labelTextOf(prevCell));
+          if (t && !isOpaqueLabel(t)) return { label: t, source: "table" };
+        }
+        prevCell = prevCell.previousElementSibling;
+      }
+    }
+    const wrapper = el.closest(SINGLE_FIELD_WRAPPER);
+    if (wrapper) {
+      const nonChoiceCount = wrapper.querySelectorAll(FIELD_CONTROL_SEL).length;
+      const choiceGroups = new Set([...wrapper.querySelectorAll("input[type=radio],input[type=checkbox]")].map((x) => `${x.type}:${x.name || x.id}`));
+      const totalFields = nonChoiceCount + choiceGroups.size;
+      const isKnownRow = wrapper.matches("[class*='rec-form-field'],[class*='rec-form-row'],[class*='crc-form'],[class*='cw-field'],[class*='cw-row'],[role='listitem'],lyte-input,lyte-textarea,lyte-dropdown,oj-input-text,oj-text-area,oj-select-one,oj-select-single");
+      if (totalFields <= 1 || (isKnownRow && nonChoiceCount <= 1 && choiceGroups.size <= 1)) {
+        const owned = [...wrapper.querySelectorAll("label,[data-field-label],lyte-label,oj-label,[role='heading'],[class*='label']:not(input):not(select):not(textarea),[class*='question'],[class*='field-title'],[class*='title']:not(h1)")]
+          .find((cand) => !cand.contains(el) && !el.contains(cand) && !cand.querySelector("input,select,textarea"));
+        if (owned) {
+          const t = usableLabel(labelTextOf(owned));
+          if (t && !isOpaqueLabel(t)) return { label: t, source: "container" };
+        }
+      }
+    }
+
+    // Tight preceding sibling (never climb past a form/section boundary or steal another input's label)
     let n = el, hops = 0;
-    while (n && hops < 5) {
+    while (n && hops < 4) {
+      const parent = n.parentElement;
+      if (!parent || parent.matches("body,main")) break;
+      const multiFieldParent = parent.matches(STOP_BOUNDARY) || parent.querySelectorAll(FIELD_CONTROL_SEL).length > 1;
       let sib = n.previousElementSibling, k = 0;
       while (sib && k < 3) {
-        const t = clean(textOf(sib));
-        if (t && t.length > 1 && t.length < 300 && !sib.querySelector?.("input,select,textarea")) return t;
+        if (sib.matches?.("input,select,textarea,[role=combobox]") || sib.querySelector?.("input,select,textarea,[role=combobox]")) break;   // never reach past another field
+        const ownedByOther = sib.matches?.("label[for]") && sib.getAttribute("for") && sib.getAttribute("for") !== el.id;
+        if (!ownedByOther && !sib.matches?.("h1")) {
+          const t = usableLabel(labelTextOf(sib));
+          if (t && t.length < 320 && !isOpaqueLabel(t)) return { label: t, source: "sibling" };
+        }
         sib = sib.previousElementSibling; k++;
       }
-      n = n.parentElement; hops++;
+      if (multiFieldParent) break;
+      n = parent; hops++;
     }
-    // Zoho custom fields can put a separate label before the wrapper, not on the input.
-    const zoho = el.closest("[class*='rec-form-field'],[class*='rec-form-row'],[class*='form-field']");
-    const owned = zoho?.querySelector("label,[data-field-label]");
-    if (owned && !owned.contains(el)) return clean(textOf(owned)).slice(0, 400);
-    if (el.placeholder) return clean(el.placeholder);
-    return clean((auto || el.name || el.id || "").replace(/[_\-\[\]]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2"));
+
+    // Visual geometry proximity within immediate layout container
+    const geo = geometryLabel(el);
+    if (geo) return { label: geo, source: "geometry" };
+
+    // Meaningful placeholder (skip generic "Enter...", "Select...", "Insert")
+    const ph = clean(el.placeholder || "");
+    if (ph && ph.length >= 2 && !GENERIC_PH_RX.test(ph) && !isOpaqueLabel(ph) && !isBannerText(ph)) {
+      return { label: ph.slice(0, 400), source: "placeholder" };
+    }
+
+    // Readable attribute fallback ONLY (never return opaque IDs like "rec form 43360000001500311")
+    const auto = el.getAttribute("data-automation-id") || el.closest("[data-automation-id]")?.getAttribute("data-automation-id");
+    const attrText = clean((auto || el.name || el.id || "").replace(/[_\-\[\]]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2"));
+    if (attrText && !isOpaqueLabel(attrText) && !isBannerText(attrText)) {
+      return { label: attrText.slice(0, 400), source: "attr" };
+    }
+    return { label: "", source: "none" };
+  }
+  function labelFor(el, doc = document, individualChoice = false) {
+    return labelInfo(el, doc, individualChoice).label;
   }
 
   // ---------------- field discovery ----------------
   const PH_RX = /^(select|choose|please select|no selection|[—–-]*\s*make a selection|--|-$|none selected)/i;   // placeholder options
   const SKIP_TYPES = /^(hidden|submit|button|reset|image|search|password)$/i;
+  function collectControls(root, out = []) {
+    out.push(...root.querySelectorAll("input, textarea, select, [contenteditable='true'], [role='combobox'], button[aria-haspopup='listbox']"));
+    root.querySelectorAll("*").forEach((h) => { if (h.shadowRoot) collectControls(h.shadowRoot, out); });
+    return out;
+  }
   function scan(root = formRoot()) {
     const doc = root.ownerDocument || document;
     const out = []; const radios = new Map(); const seen = new Set();
-    const all = [...root.querySelectorAll("input, textarea, select, [contenteditable='true'], [role='combobox'], button[aria-haspopup='listbox']")];
-    // open shadow roots (e.g. some ATS web components)
-    root.querySelectorAll("*").forEach((h) => { if (h.shadowRoot) all.push(...h.shadowRoot.querySelectorAll("input, textarea, select, [role='combobox']")); });
+    const all = collectControls(root, []);
+    const rootIsBody = root === doc.body;
     for (const el of all) {
       if (seen.has(el) || el.closest("#dot-apply-panel-host")) continue; seen.add(el);
       const tag = el.tagName.toLowerCase(); const type = (el.getAttribute("type") || "").toLowerCase();
       if (tag === "input" && SKIP_TYPES.test(type)) continue;
+      if (el.getAttribute("role") === "searchbox") continue;
+      if (rootIsBody && el.closest("header, nav, [role='banner'], [role='navigation'], [role='search']")) continue;
       if (el.disabled || el.readOnly && type !== "file" && el.getAttribute("role") !== "combobox") continue;
-      if (/search|captcha|g-recaptcha|newsletter|coupon/i.test(`${el.name} ${el.id} ${el.className}`) && !/location/i.test(el.name)) continue;
+      if (/search|captcha|g-recaptcha|newsletter|coupon/i.test(`${el.name} ${el.id} ${el.className}`) && !/location|skill/i.test(`${el.name} ${el.id} ${el.getAttribute("aria-label") || ""}`)) continue;
       if (!visible(el)) continue;
       const groupContainer = type === "checkbox" ? el.closest("fieldset,[role=group]") : null;
       const groupName = groupContainer ? clean(byIds(groupContainer.getAttribute("aria-labelledby") || "", doc) ||
@@ -124,7 +272,7 @@
       if (explicitSkillCheckboxes) {
         if (!radios.has(groupContainer)) {
           const group = [...groupContainer.querySelectorAll('input[type=checkbox]')].filter((g) => !g.disabled && visible(g));
-          const f = { el: group[0], group, kind: "checkgroup", label: groupName, name: "", required: group.some((g) => g.required),
+          const f = { el: group[0], group, kind: "checkgroup", label: groupName, labelSource: "explicit", name: "", required: group.some((g) => g.required),
             options: group.map((g) => labelFor(g, doc, true) || g.value) };
           radios.set(groupContainer, f); out.push(f);
         }
@@ -135,12 +283,13 @@
         if (!radios.has(key)) {
           const group = el.name ? [...root.querySelectorAll(`input[type=${type}][name="${CSS.escape(el.name)}"]`)] : [el];
           const fs = el.closest("fieldset,[role=radiogroup],[role=group]");
-          let q = fs ? clean((fs.getAttribute("aria-labelledby") ? byIds(fs.getAttribute("aria-labelledby"), doc) : "") || textOf(fs.querySelector("legend,[class*=legend],[class*=label],label:not(:has(input))")) || fs.getAttribute("aria-label") || "") : "";
-          if (!q) { const holder = group[0].closest("div,li"); q = labelFor(holder?.parentElement?.querySelector("input") === el ? holder : el, doc); }
-          if (chatQuestion(el)) q = chatQuestion(el);
-          const options = group.map((g) => { const r = g.getRootNode?.(); const d = r?.querySelector ? r : doc; const l = (g.id && d.querySelector?.(`label[for="${CSS.escape(g.id)}"]`)) || g.closest("label"); return clean(l ? textOf(l) : g.value) || g.value; });
+          let q = fs ? clean((fs.getAttribute("aria-labelledby") ? byIds(fs.getAttribute("aria-labelledby"), doc) : "") || labelTextOf(fs.querySelector("legend,[class*=legend],[class*=label],label:not(:has(input))")) || fs.getAttribute("aria-label") || "") : "";
+          let qSource = q ? "explicit" : "none";
+          if (!q) { const holder = group[0].closest("div,li"); const info = labelInfo(holder?.parentElement?.querySelector("input") === el ? holder : el, doc); q = info.label; qSource = info.source; }
+          if (chatQuestion(el)) { q = chatQuestion(el); qSource = "chat"; }
+          const options = group.map((g) => { const r = g.getRootNode?.(); const d = r?.querySelector ? r : doc; const l = (g.id && d.querySelector?.(`label[for="${CSS.escape(g.id)}"]`)) || g.closest("label"); return clean(l ? labelTextOf(l) : g.value) || g.value; });
           q = dedupe(q); for (const o of options) if (o && q.endsWith(" " + o)) q = q.slice(0, -o.length - 1).trim();
-          const f = { el: group[0], group, kind: type === "radio" ? "radio" : "checkgroup", label: q, name: el.name, required: group.some((g) => g.required), options };
+          const f = { el: group[0], group, kind: type === "radio" ? "radio" : "checkgroup", label: q, labelSource: qSource, name: el.name, required: group.some((g) => g.required), options };
           radios.set(key, f); out.push(f);
         }
         continue;
@@ -149,7 +298,8 @@
         : type === "file" ? "file" : type === "checkbox" ? "checkbox" : type === "date" ? "date" : type === "number" ? "number"
         : (el.getAttribute("role") === "combobox" || el.getAttribute("aria-autocomplete") === "list" || tag === "button") ? "combobox" : "text";
       const hint = clean(byIds(el.getAttribute("aria-describedby") || "", doc));
-      const f = { el, kind, hint, label: labelFor(el, doc), name: el.name || el.id || "", required: el.required || el.getAttribute("aria-required") === "true",
+      const info = labelInfo(el, doc);
+      const f = { el, kind, hint, label: info.label, labelSource: info.source, name: el.name || el.id || "", required: el.required || el.getAttribute("aria-required") === "true",
         placeholder: el.placeholder || "", maxLength: el.maxLength >= 0 ? el.maxLength : null,
         autocomplete: el.getAttribute("autocomplete") || "", automation: el.getAttribute("data-automation-id") || "" };
       if (kind === "select") f.options = [...el.options].filter((o) => o.value !== "" || o.text.trim()).map((o) => clean(o.text)).filter((t) => !PH_RX.test(t));
@@ -166,15 +316,16 @@
   // ---------------- classification ----------------
   // Order matters: specific before generic. Tested against label + name + autocomplete + workday automation id.
   const RULES = [
-    ["consent", /\b(i agree|i consent|consent to|privacy (policy|notice)|terms (and|&) conditions|acknowledge|certify that|i confirm that|gdpr|data processing)\b/],
+    ["consent", /\b(i,?\s*(?:hereby\s*)?(?:agree|consent|confirm|certify|declare|acknowledge)|i agree|i consent|consent to|privacy (policy|notice)|terms (and|&) conditions|acknowledge|certify that|i confirm that|gdpr|data processing|disclaimer)\b/],
     ["resume", /\b(resume|cv|curriculum vitae)\b(?!.*(link|url))/],
     ["cover_letter_file", /cover ?letter/],
-    ["exp_date", /\b(start|end|from|to) ?(date)? ?(month|year)\b|\b(month|year) (started|ended|of (joining|leaving))/],
+    ["exp_date", /\b(start|end|from|to) ?(date)? ?(month|year)\b|\b(month|year) (started|ended|of (joining|leaving))|^(month|year|day)(\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)?$/],
     ["honorific", /^(salutation|honorific|name prefix|title prefix|courtesy title)$/],
-    ["preferred_name", /preferred (first )?name|nick ?name|name you('d| would)? (prefer|like)|prefer(red)? to be (called|addressed)/],
+    ["preferred_name", /preferred (first |full )?name|nick ?name|name you('d| would)? (prefer|like)|prefer(red)? to be (called|addressed)/],
     ["first_name", /\b(first|given|fore) ?name\b|\bfname\b|legalname.*first|first_name|firstname/],
     ["last_name", /\b(last|family|sur) ?name\b|\blname\b|surname|legalname.*last|last_name|lastname/],
     ["middle_name", /middle ?name/],
+    ["alt_contact", /\b(alternate|alternative|secondary|emergency|home)\s+(phone|mobile|contact|number|e[- ]?mail)\b|^homephone$|^alternateemail$/],
     ["email", /e[- ]?mail/],
     ["twitter", /twitter|\bx\.com\b|\bx (url|profile|handle)\b|instagram|facebook|dribbble|behance|stack ?overflow|leetcode|kaggle/],
     ["linkedin", /linked ?in/],
@@ -190,8 +341,10 @@
     ["onsite_ok", /(comfortable|willing|okay|ok|able|happy)( to| with)? (work(ing)? )?(from |at )?(the )?(office|on[- ]?site|hybrid|in person)|work(ing)? from (the )?office|commut/],
     ["expected_ctc", /^(desired |expected )?salary( range| expectations?)?$|desired pay|expected (ctc|salary|compensation|package|pay)|salary expectation|desired (salary|pay|compensation)|compensation expectation|expectation.*(ctc|salary)/],
     ["current_ctc", /current (ctc|salary|compensation|annual|package|pay)|present (ctc|salary)|\bctc\b|last drawn/],
-    ["dob", /date of birth|\bdob\b|birth ?date/],
-    ["verify_cc", /captcha|type (?:the )?(?:below )?image text|characters? (?:shown|in the image)|verification image/],
+    ["dob", /date of birth|\bdob\b|birth ?date|year of birth|birth (year|month|day)|^\s*age\s*$/],
+    ["personal_sensitive", /marital status|father'?s? name|mother'?s? name|spouse'?s? name|\bpan\b.*(id|no|num|card)|aadhaa?r|passport (no|num)|social security|\bssn\b|national id|gov(ernment)? id|employee id|registration (no|num|number)|roll (no|num|number)|blood group|emergency contact|bank account|\bifsc\b/],
+    ["verify_cc", /captcha|math problem|solve .*image|type (?:the )?(?:below )?image text|characters? (?:shown|in the image)|verification (image|code)|security code|\botp\b|one time password|human verification/],
+    ["auth_skip", /^(login|log in|sign in|username|user id|suffix|name suffix)$/],
     ["specializations", /^(?:(?:current )?(?:it|tech(?:nical)?) |current )speciali[sz]ations?$/],
     ["industries", /^(?:(?:current|previous|preferred|target) )?industr(?:y|ies)(?: (?:type|sector|experience|segment|worked in))?$/],
     ["skills", /^(?:(?:key|technical|primary|core|professional|relevant|additional) )?skills?(?:[ -]?sets?)?$|^tech(?:nology)? stack$/],
@@ -203,7 +356,7 @@
     ["college", /college|university|school|institute|institution/],
     ["degree", /\bdegree\b|qualification|education level|highest education|level of education|highest (level of )?qualification/],
     ["major", /major|discipline|field of study|speciali[sz]ation|branch|stream/],
-    ["grad_year", /(graduation|passing|pass out|completion) ?(year|date)|year of (graduation|passing)|\bbatch\b/],
+    ["grad_year", /(graduation|passing|pass out|completion) ?(year|date)|year of (graduation|passing|passed out)|year passed out|\bbatch\b/],
     ["cgpa", /cgpa|\bgpa\b|percentage|\bgrade\b|\bmarks\b/],
     ["notice", /notice ?period|^notice$|how soon can you join|joining time|available to join in/],
     ["start_date", /date available|availability date|available (start )?date|start date|earliest (start|join)|date (of|you can) join|available from|joining date|when can you start/],
@@ -222,9 +375,10 @@
   ];
   // Kinds that make sense for a list of choices (radio, select, custom dropdown). Anything else on a choice widget goes to the AI.
   const CHOICE_KINDS = new Set(["email", "phone_code", "country", "state", "city", "college", "degree", "major", "grad_year", "cgpa", "notice", "start_date", "current_ctc", "expected_ctc",
-    "total_exp", "phone_type", "relocate", "work_auth", "sponsorship", "onsite_ok", "gender", "pronouns", "disability", "veteran", "race", "hear_about", "currently_employed", "languages", "exp_date", "consent", "skills", "specializations", "industries", "current_title", "current_company", "pincode", "address", "honorific"]);
+    "total_exp", "phone_type", "relocate", "work_auth", "sponsorship", "onsite_ok", "gender", "pronouns", "disability", "veteran", "race", "hear_about", "currently_employed", "languages", "exp_date", "consent", "skills", "specializations", "industries", "current_title", "current_company", "pincode", "address", "honorific", "dob", "personal_sensitive", "auth_skip"]);
   // Long questions ("Are you subject to agreements with your current employer?") must not get a bare profile value like a company name.
-  const NOT_FOR_QUESTIONS = new Set(["first_name", "last_name", "middle_name", "current_company", "current_title", "address", "pincode", "dob", "state", "college", "degree", "major", "twitter", "city", "country", "phone", "phone_code"]);
+  const NOT_FOR_QUESTIONS = new Set(["first_name", "last_name", "middle_name", "current_company", "current_title", "address", "pincode", "dob", "state", "college", "degree", "major", "city", "country", "phone", "phone_code"]);
+  const PROTECTED_KINDS = new Set(["verify_cc", "consent", "dob", "personal_sensitive", "auth_skip", "resume", "cover_letter_file", "file_other"]);
   const RESUME_TERM_RX = /\b(resume|cv|curriculum vitae)\b/;
   const RESUME_LINK_HINT_RX = /\b(link|url|urls|gdrive|google drive|drive link|drive url|shareable link|share link|dropbox|onedrive|one drive)\b/;
   const RESUME_LINK_EXCLUDE_RX = /\b(portfolio|website|personal site|blog|github|git hub|linkedin|linked in|cover ?letter|twitter|behance|dribbble|stack ?overflow|leetcode|project|work sample|video|loom|demo|other link|other url|additional link|additional url|summary|headline|resume text|paste your resume text)\b/;
@@ -263,9 +417,13 @@
     if (/\bcountry(?:-name)?\b/.test(ac)) return "country";
     if (/given-name/.test(ac)) return "first_name";
     if (/family-name/.test(ac)) return "last_name";
-    if (/^email$/.test(ac) || f.el?.type === "email") return "email";
-    if (/^tel/.test(ac) || f.el?.type === "tel") return /country/.test(lab + " " + extra) ? "phone_code" : "phone";
-    if (f.kind === "file") { const h = `${lab} ${extra}`; return /cover/.test(h) ? "cover_letter_file" : /resume|cv|attach|upload|document/.test(h) || !h.trim() ? "resume" : "file_other"; }
+    if (/^email$/.test(ac) || f.el?.type === "email") return /\b(alternate|alternative|secondary|home)\b/.test(lab + " " + extra) ? "alt_contact" : "email";
+    if (/^tel/.test(ac) || f.el?.type === "tel") return /\b(alternate|alternative|secondary|home|emergency)\b/.test(lab + " " + extra) ? "alt_contact" : /country/.test(lab + " " + extra) ? "phone_code" : "phone";
+    if (f.kind === "file") {
+      if (f.el?.closest?.("[class*='autofill-input'],[class*='autofill-pane']")) return "file_other";
+      const h = `${lab} ${extra}`;
+      return /cover/.test(h) ? "cover_letter_file" : /resume|cv|attach|upload|document/.test(h) || !h.trim() ? "resume" : "file_other";
+    }
     if (isResumeLinkField(f, lab, extra)) return "resume_link";
     // full name only when the label is just "name"/"full name"
     if (/^(your )?(full |legal |candidate )?name( as per .*)?$/.test(lab) || /^(full_?name|name|candidate_?name)$/i.test(f.name || "")) return "full_name";
@@ -277,21 +435,28 @@
     if (k === "resume" && f.kind !== "file") return null;
     if (k === "state" && /\bcity\b/.test(lab)) k = "city";   // "City, State"
     if (f.kind === "checkbox") return k === "consent" ? k : null;
+    if (k === "consent" && f.kind !== "checkbox") return null;
     if (CHOICE(f.kind) && !CHOICE_KINDS.has(k)) return null;
     const blocked = CHOICE(f.kind) ? ["city", "state", "country", "college", "phone_code", "current_company", "current_title", "industries", "skills", "specializations"].includes(k) : NOT_FOR_QUESTIONS.has(k);
     if (question && blocked && !(k === "city" && /where .*(based|located|live|work(ing)? from)|current (city|location)/.test(lab)) && !(k === "country" && /country of residence|which country/.test(lab))) return null;
     return k;
   }
-  const motivation = /^(?:why\b|what (?:interests|motivates|excites|attracts)\b)|\b(?:motivation|interest in (?:this|the|our)|cover letter|message to (?:the )?hiring (?:team|manager))\b/i;
+  const motivation = /^(?:why\b|what (?:interests|motivates|excites|attracts)\b)|\b(?:motivation|interest in (?:this|the|our)|cover letter|message to (?:the )?hiring (?:team|manager)|anything else|cover note|note to)\b/i;
   const isQuestionLike = (f) => f.kind === "textarea" || f.kind === "contenteditable" || /\?$/.test(f.label) || f.label.split(" ").length >= 6 || motivation.test(f.label || "");
-  // Keep private facts and protected controls deterministic, even on an explicit request.
+  // Keep private facts and protected controls deterministic; allow Ask dot on every eligible open/optional text or choice box.
   function canAsk(item) {
     const f = item.field;
     if (["file", "password", "date", "checkbox", "multiselect"].includes(f.kind) || f.el?.type === "password") return false;
-    if (/\b(captcha|verification|otp|password|one time|consent|agree|acknowledge|privacy policy)\b/i.test(`${f.label} ${f.name}`)) return false;
-    if (!f.label || f.label.trim().length < 3 || item.source === "profile" || item.source === "resume") return false;
-    if (item.kind && item.source !== "ai") return false;
-    return item.status === "ai" || isQuestionLike(f) || f.required;
+    if (PROTECTED_KINDS.has(item.kind)) return false;
+    if (/\b(captcha|verification|otp|password|one time|consent|agree|acknowledge|privacy policy|date of birth|marital status|aadhaar|passport)\b/i.test(`${f.label} ${f.name}`)) return false;
+    if (item.source === "profile" || item.source === "resume") return false;
+    if (item.kind && item.source !== "ai" && !["check", "failed"].includes(item.status)) return false;
+    // Allow Ask dot on ANY text/textarea/contenteditable/select/radio/checkgroup/combobox (including optional fields and unclear-label boxes)
+    return ["text", "textarea", "contenteditable", "select", "radio", "checkgroup", "combobox"].includes(f.kind);
+  }
+  function needsCustomQuestion(item) {
+    const f = item.field;
+    return !f.label || f.labelSource === "none" || f.labelSource === "attr" || isOpaqueLabel(f.label) || isBannerText(f.label);
   }
 
   // ---------------- profile values ----------------
@@ -731,18 +896,28 @@
     if (f.kind === "contenteditable") return textOf(f.el);
     return f.el.value;
   }
-  function rowIdentity(f) {
+  function inferRowSection(f, kind) {
+    const label = norm(f.kind === "checkbox" && f.el ? labelFor(f.el, f.el.ownerDocument, true) : f.label);
+    if (["college", "degree", "major", "grad_year", "cgpa"].includes(kind) || /currently pursuing|institute|university|degree|major|department/.test(label)) return "education";
+    if (["current_company", "current_title"].includes(kind) || /i currently work here|current position|occupation|^summary$|(?:role|job) (description|responsibilities)|company|employer/.test(label)) return "employment";
+    return "";
+  }
+  function rowIdentity(f, kind) {
+    // Works across ALL Zoho Recruit tenants (not just one numeric prefix) and any indexed subform fields like <digits>_0, <digits>_1.
     const match = String(f.name || "").match(/^(\d{10,})_(\d+)$/);
     if (match) {
-      const section = /^(?:4607900000002041(?:49|51|53|57))$/.test(match[1]) ? "education"
+      const byPrefix = /^(?:4607900000002041(?:49|51|53|57))$/.test(match[1]) ? "education"
         : /^(?:4607900000002042(?:23|25|27|31))$/.test(match[1]) ? "employment" : "";
+      const section = byPrefix || inferRowSection(f, kind);
       if (section) return { section, key: `zoho:${section}:${match[2]}` };
     }
-    const el = f.el?.closest("[data-education-row],[data-employment-row],[data-work-history-row],[data-repeatable-section],fieldset");
+    const el = f.el?.closest("[data-education-row],[data-employment-row],[data-work-history-row],[data-repeatable-section],[data-automation-id*='workExperience'],[data-automation-id*='education'],[class*='education-row'],[class*='experience-row'],[class*='employment-row'],[class*='subform-row'],fieldset");
     if (!el) return null;
-    const desc = norm(`${el.getAttribute("aria-label") || ""} ${el.getAttribute("data-repeatable-section") || ""} ${textOf(el.querySelector(":scope > legend"))}`);
-    const section = el.matches("[data-education-row]") || /\beducation\b|school|university|academic/.test(desc) ? "education"
-      : el.matches("[data-employment-row],[data-work-history-row]") || /work history|employment|previous employer|experience/.test(desc) ? "employment" : "";
+    const auto = el.getAttribute("data-automation-id") || "";
+    const heading = textOf(el.querySelector(":scope > legend, :scope > h2, :scope > h3, :scope > h4"));
+    const desc = norm(`${el.getAttribute("aria-label") || ""} ${el.getAttribute("data-repeatable-section") || ""} ${auto} ${el.className || ""} ${heading}`);
+    const section = el.matches("[data-education-row],[data-automation-id*='education'],[class*='education-row']") || /\beducation\b|school|university|academic/.test(desc) ? "education"
+      : el.matches("[data-employment-row],[data-work-history-row],[data-automation-id*='workExperience'],[class*='experience-row'],[class*='employment-row']") || /work history|work experience|employment|previous employer|\bexperience\b/.test(desc) ? "employment" : "";
     return section ? { section, key: el, desc } : null;
   }
   function historyKey(f, kind, section) {
@@ -768,7 +943,7 @@
     const rows = new Map();
     const result = new Map();
     for (const f of fields) {
-      const id = rowIdentity(f);
+      const id = rowIdentity(f, kinds.get(f));
       if (!id) continue;
       if (!rows.has(id.key)) rows.set(id.key, { ...id, fields: [] });
       rows.get(id.key).fields.push(f);
@@ -857,9 +1032,10 @@
     return result;
   }
   function addressScope(f) {
-    const scope = f.el?.closest("[data-address-type],fieldset,[role=group]");
+    const scope = f.el?.closest("[data-address-type],fieldset,[role=group],section,[class*='address-section']");
     const role = f.el?.closest("lyte-dropdown");
-    const desc = norm([f.label, f.name, role?.getAttribute("data-address-type"), scope?.getAttribute("data-address-type"), scope?.getAttribute("aria-label"), textOf(scope?.querySelector(":scope > legend"))].join(" "));
+    const heading = scope ? textOf(scope.querySelector(":scope > legend, :scope > h2, :scope > h3, :scope > h4, :scope > [class*='section-title']")) : "";
+    const desc = norm([f.label, f.name, role?.getAttribute("data-address-type"), scope?.getAttribute("data-address-type"), scope?.getAttribute("aria-label"), heading].join(" "));
     if (/permanent|home address|homeaddress/.test(desc)) return "permanent_address";
     if (/current|present|mailing|residential|correspondence/.test(desc)) return "current_address";
     return "";
@@ -882,7 +1058,7 @@
     if (kind === "pincode") return place.postal_code;
     if (scope || place[kind]) {
       if (place[kind]) return place[kind];
-      // The legacy city is only a current-location fallback, never a home address.
+      // Never cross-fill permanent with current city or current with permanent address.
       if (selected === "permanent_address") return undefined;
     }
     return valueFor(kind, profile, f);
@@ -906,8 +1082,11 @@
       const it = { field: f, kind, value: undefined, source: null, status: "skip" };
       const current = f.kind === "select" ? selectedText(f.el) : f.kind === "checkbox" ? f.el.checked : f.kind === "radio" || f.kind === "checkgroup" ? f.group.some((g) => g.checked) : f.kind === "file" ? f.el.files?.length > 0 : f.kind === "contenteditable" ? textOf(f.el) : f.el.value;
       it.current = current;
-      if (kind === "verify_cc" || /captcha|verification code|one time password/.test(norm(`${f.label} ${f.name}`))) {
+      if (kind === "verify_cc" || /captcha|verification code|one time password|math problem|shown in the image/.test(norm(`${f.label} ${f.name}`))) {
         it.status = "check"; it.note = "Verification is left for you"; items.push(it); continue;
+      }
+      if (kind === "alt_contact" || kind === "auth_skip") {
+        it.status = current ? "ok-existing" : "skip"; items.push(it); continue;
       }
       if (history.has(f)) {
         const decision = history.get(f);
@@ -941,7 +1120,8 @@
       if (kind === "cover_letter_file" || kind === "file_other") { it.status = "check"; it.note = "Optional upload left for you"; items.push(it); continue; }
       if (kind === "exp_date") { it.status = "check"; it.note = "Work-history date: fill from your resume"; items.push(it); continue; }
       if (kind === "twitter") { it.status = "skip"; items.push(it); continue; }
-      if (kind === "dob" || kind === "referred_by" || (kind === "honorific" && !profile.honorific)) { it.status = "check"; it.note = "Not in your profile"; items.push(it); continue; }
+      if (kind === "dob" || kind === "personal_sensitive") { it.status = current ? "ok-existing" : "check"; it.note = "Personal/ID fact left for you"; items.push(it); continue; }
+      if (kind === "referred_by" || (kind === "honorific" && !profile.honorific)) { it.status = "check"; it.note = "Not in your profile"; items.push(it); continue; }
       if (kind === "resume_link" && !profile.resume_link) { it.status = current ? "ok-existing" : "check"; it.note = "Add your original resume link in Settings"; items.push(it); continue; }
       if (kind === "expected_ctc" && profile.expected_ctc_only_when_asked === false) { /* still fill when a field explicitly asks */ }
       const v = ADDR_FIELDS.has(kind) ? addressValue(f, kind, profile)
@@ -968,9 +1148,16 @@
         } else it.status = "fill";
         items.push(it); continue;
       }
-      // unknown or questions -> AI (only if it looks like a real question or is required)
+      // unknown or questions -> AI (ONLY if it has a real human-readable question label, never opaque IDs or banners)
       if (f.kind === "file" || f.kind === "checkbox") { it.status = f.required ? "check" : "skip"; items.push(it); continue; }
       if (current) { it.status = "ok-existing"; if (f.kind === "radio" || f.kind === "checkgroup") it.shown = f.options[f.group.findIndex((g) => g.checked)]; items.push(it); continue; }
+      if (needsCustomQuestion(it)) {
+        if (f.required || f.kind === "textarea" || f.kind === "contenteditable" || CHOICE(f.kind)) {
+          it.status = "check";
+          it.note = "Couldn’t read the question on this box. Fill it directly, or type the question below and click Ask dot.";
+        }
+        items.push(it); continue;
+      }
       if (isQuestionLike(f) || f.required || f.kind === "select" || f.kind === "radio" || f.kind === "combobox") {
         if (!f.label || f.label.length < 3) { it.status = "check"; it.note = "No label found"; items.push(it); continue; }
         it.status = "ai"; it.source = "ai"; items.push(it); continue;
@@ -1019,23 +1206,157 @@
       return false;
     } catch { return false; }
   }
-  function questionText(field) {
+  function questionText(field, customQuestion) {
+    if (customQuestion && String(customQuestion).trim().length >= 2) return String(customQuestion).trim().slice(0, 2000);
     const hint = field.hint || "";
     return hint && /char(?:acter)?s?\b/i.test(hint) && !field.label.includes(hint)
       ? `${field.label} (${hint})`.slice(0, 2000) : field.label;
   }
 
   /** Questions for the AI. Don't split an option string into an ambiguous truncated choice. */
-  function questionFor(item, id) {
+  function questionFor(item, id, customQuestion) {
     const f = item.field;
-    return { id, question: questionText(f).slice(0, 2000),
+    return { id, question: questionText(f, customQuestion).slice(0, 2000),
       max_length: Number.isInteger(f.maxLength) ? Math.min(f.maxLength, 20000) : null,
       options: f.options?.length ? [...new Set(f.options.filter((o) => typeof o === "string" && o.length <= 300))].slice(0, 60) : null };
   }
   function questionsFor(items) {
     return items.filter((i) => i.status === "ai" && canAsk(i)).map((i, n) => ({ ...questionFor(i, `q${n}`), _item: i }));
   }
-  /** Form structure for "Capture for dot": labels, types, options, our classification. Never values. */
+
+  // ---------------- page job-context extraction (JSON-LD, meta, ATS DOM, host slug) ----------------
+  function extractHostCompany(loc) {
+    const h = (loc.hostname || "").toLowerCase();
+    const p = (loc.pathname || "");
+    // Workday: company.wd1.myworkdayjobs.com or wd1.myworkdaysite.com/en-US/recruiting/company/...
+    const wdSub = h.match(/^([a-z0-9-]+)\.wd\d+\.myworkdayjobs\.com$/);
+    if (wdSub && !/^(www|jobs|careers)$/.test(wdSub[1])) return wdSub[1];
+    const wdSite = p.match(/\/recruiting\/([a-z0-9-]+)\//i);
+    if (/myworkdaysite\.com$/.test(h) && wdSite) return wdSite[1];
+    // Zoho Recruit: company.zohorecruit.in / .com
+    const zohoSub = h.match(/^([a-z0-9-]+)\.zohorecruit\./);
+    if (zohoSub && !/^(www|jobs|careers|recruit)$/.test(zohoSub[1])) return zohoSub[1];
+    // iCIMS: india-careers-aon.icims.com or careers3-powerschool.icims.com
+    const icimsSub = h.match(/^(?:[a-z]+-)*careers\d*-([a-z0-9-]+)\.icims\.com$/);
+    if (icimsSub) return icimsSub[1];
+    // Greenhouse / Lever / Ashby / SmartRecruiters / PyjamaHR: path first segment
+    if (/(greenhouse\.io|lever\.co|ashbyhq\.com|smartrecruiters\.com|pyjamahr\.com|careerspage\.io)$/.test(h)) {
+      const seg = p.split("/").filter(Boolean)[0];
+      if (seg && !/^(embed|jobs|apply|v2)$/i.test(seg)) return seg;
+    }
+    // Custom company career subdomains: career.memighty.com, careers.ibm.com, jobs.company.com
+    const genericSub = h.match(/^(?:www\.|careers?\.|jobs\.|apply\.|portal\.)?([a-z0-9-]+)\.[a-z]{2,}(?:\.[a-z]{2})?$/);
+    if (genericSub && !/^(linkedin|indeed|smartapply|naukri|wellfound|glassdoor|google|docs|foundit|shine|apna|hirist|internshala|workable|taleo|successfactors|sapsf|oraclecloud|zohorecruit|myworkdayjobs|myworkdaysite|icims|bamboohr|hiring)$/.test(genericSub[1])) {
+      return genericSub[1];
+    }
+    return "";
+  }
+  function extractPageContext(doc = document, loc = location) {
+    const plat = platform(loc);
+    let company = "";
+    let jobTitle = "";
+    let reqId = "";
+    let jdSnippet = "";
+    // 1) JSON-LD JobPosting
+    try {
+      for (const s of doc.querySelectorAll('script[type="application/ld+json"]')) {
+        const parsed = JSON.parse(s.textContent || "");
+        const queue = Array.isArray(parsed) ? [...parsed] : [parsed];
+        while (queue.length) {
+          const item = queue.shift();
+          if (!item || typeof item !== "object") continue;
+          if (Array.isArray(item["@graph"])) queue.push(...item["@graph"]);
+          const t = item["@type"];
+          if (t === "JobPosting" || (Array.isArray(t) && t.includes("JobPosting"))) {
+            if (!jobTitle && typeof item.title === "string") jobTitle = clean(item.title);
+            const org = item.hiringOrganization;
+            if (!company && org && typeof org.name === "string") company = clean(org.name);
+            if (!reqId && item.identifier) reqId = String(typeof item.identifier === "object" ? item.identifier.value || "" : item.identifier).trim();
+            if (!jdSnippet && typeof item.description === "string") jdSnippet = clean(item.description.replace(/<[^>]+>/g, " ")).slice(0, 1800);
+          }
+        }
+      }
+    } catch { /* ignore malformed JSON-LD */ }
+    // 2) ATS-specific DOM selectors
+    const pick = (sels) => {
+      for (const sel of sels) {
+        const el = doc.querySelector(sel);
+        if (el) { const t = clean(textOf(el)); if (t && t.length >= 2 && t.length <= 160) return t; }
+      }
+      return "";
+    };
+    if (plat === "indeed") {
+      jobTitle ||= pick(["[data-testid='jobTitle']", ".ia-JobHeader-title", ".jobsearch-JobInfoHeader-title", "h1"]);
+      company ||= pick(["[data-testid='companyName']", "[data-testid='inlineHeader-companyName']", ".ia-JobHeader-companyName", ".ia-BasePage-heading + div"]);
+    } else if (plat === "workday") {
+      jobTitle ||= pick(["[data-automation-id='jobPostingHeader']", "h1[data-automation-id]", "h2[data-automation-id='jobTitle']", "h1"]);
+    } else if (plat === "greenhouse") {
+      jobTitle ||= pick(["h1.app-title", ".job__title h1", "h1"]);
+      company ||= pick([".company-name"]).replace(/^at\s+/i, "");
+    } else if (plat === "lever") {
+      jobTitle ||= pick([".posting-headline h2", "h1"]);
+    } else if (plat === "zoho") {
+      jobTitle ||= pick([".cw-job-title", ".rec-job-title", "h1", "h2"]);
+      company ||= pick([".cw-company-name", ".rec-company-name", "header img[alt]"]);
+    } else if (plat === "oracle") {
+      jobTitle ||= pick([".job-details__title", "[data-bind*='jobTitle']", "h1"]);
+    } else if (plat === "google_forms") {
+      jobTitle ||= pick(["[role='heading'][aria-level='1']", ".freebirdFormviewerViewHeaderTitle", "h1"]);
+    } else if (plat === "linkedin") {
+      jobTitle ||= pick([".jobs-unified-top-card__job-title", ".job-details-jobs-unified-top-card__job-title", ".jobs-easy-apply-modal h2", "h1"]);
+      company ||= pick([".jobs-unified-top-card__company-name", ".job-details-jobs-unified-top-card__company-name"]);
+    } else if (plat === "wellfound") {
+      jobTitle ||= pick(["h1"]);
+      company ||= pick(["a[href*='/company/'] h2", "a[href*='/company/'] span", "[data-test='StartupResult'] a"]);
+    }
+    // 3) Meta tags & generic headings
+    const meta = (sel) => clean(doc.querySelector(sel)?.getAttribute("content") || "");
+    const ogSite = meta('meta[property="og:site_name"]') || meta('meta[name="application-name"]');
+    const ogTitle = meta('meta[property="og:title"]') || meta('meta[name="twitter:title"]');
+    if (!company && ogSite && !/^(linkedin|indeed|greenhouse|lever|workday|ashby|zoho recruit|oracle|google forms|wellfound|naukri)$/i.test(ogSite)) company = ogSite;
+    if (!jobTitle) {
+      const h1 = pick(["h1", "[role='heading'][aria-level='1']"]);
+      if (h1 && !isBannerText(h1)) jobTitle = h1;
+    }
+    // Try splitting "Job Title at Company" / "Job Title - Company" from og:title or document.title
+    const titleStr = ogTitle || clean(doc.title || "");
+    if ((!company || !jobTitle) && titleStr) {
+      const atMatch = titleStr.match(/^(.+?)\s+(?:at|@)\s+([^|\-–—]+?)(?:\s*[|\-–—].*)?$/i);
+      if (atMatch) {
+        if (!jobTitle) jobTitle = clean(atMatch[1]);
+        if (!company) company = clean(atMatch[2]);
+      } else {
+        const parts = titleStr.split(/\s*[|–—]\s*|\s+-\s+/).map(clean).filter(Boolean);
+        if (parts.length >= 2) {
+          if (!jobTitle && parts[0].length <= 100 && !/^(apply|careers?|jobs?)$/i.test(parts[0])) jobTitle = parts[0];
+          const last = parts[parts.length - 1].replace(/\b(careers?|jobs?|hiring|portal|recruiting|apply)\b/gi, "").trim();
+          if (!company && last.length >= 2 && !/^(linkedin|indeed|greenhouse|lever|workday|ashby|zoho|oracle|google forms|wellfound|naukri|icims|taleo)$/i.test(last)) company = last;
+        }
+      }
+    }
+    const hostCompany = extractHostCompany(loc);
+    if (!company && hostCompany) company = hostCompany;
+    if (!reqId) {
+      const m = `${loc.pathname} ${loc.search}`.match(/\b(\d{6,})\b/);
+      if (m) reqId = m[1];
+    }
+    if (!jdSnippet) {
+      const jdEl = doc.querySelector("[class*='job-description'],[class*='jobDescription'],[data-automation-id='jobPostingDescription'],#job-description,.posting-page .section-wrapper");
+      if (jdEl) jdSnippet = clean(textOf(jdEl)).slice(0, 1800);
+    }
+    return {
+      url: loc.href,
+      title: clean(doc.title || "").slice(0, 200),
+      company: company.slice(0, 120),
+      jobTitle: jobTitle.slice(0, 160),
+      hostCompany: hostCompany.slice(0, 80),
+      reqId: reqId.slice(0, 40),
+      jdSnippet,
+      platform: plat,
+    };
+  }
+
+  /** Form structure for "Report form layout": labels, types, options, our classification. Never values. */
   function capture(fields) {
     return fields.map((f) => ({ label: f.label.slice(0, 500), type: f.kind, kind: classify(f) || "unknown", name: String(f.name).slice(0, 200), required: Boolean(f.required),
       options: (f.options || []).slice(0, 200).map((o) => String(o).slice(0, 200)), html: shape(f.el) }));
@@ -1050,5 +1371,5 @@
     } catch { return ""; }
   }
 
-  globalThis.DotCore = { norm, clean, dedupe, platform, formRoot, labelFor, scan, classify, valueFor, matchOption, phoneParts, plan, apply, questionsFor, questionFor, canAsk, questionText, capture, setFile, peekOptions, sleep, visible, textOf };
+  globalThis.DotCore = { norm, clean, dedupe, platform, formRoot, labelFor, labelInfo, isOpaqueLabel, isBannerText, needsCustomQuestion, scan, classify, valueFor, matchOption, phoneParts, plan, apply, questionsFor, questionFor, canAsk, questionText, extractPageContext, capture, setFile, peekOptions, sleep, visible, textOf };
 })();

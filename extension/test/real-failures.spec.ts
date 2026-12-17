@@ -1,0 +1,291 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test code reads browser globals */
+import { test, expect } from "@playwright/test";
+import path from "node:path";
+import { startExtension, questions, rows } from "./harness";
+
+const VISHAL_PROFILE = {
+  full_name: "Vishal Sharma",
+  email: "vishal2003ggg@gmail.com",
+  phone: "+91 79730 17760",
+  city: "Mohali, Punjab",
+  college: "Lovely Professional University",
+  degree: "B.Tech in Computer Science and Engineering",
+  graduation_year: "2026",
+  cgpa: "8.41/10",
+  current_company: "Sifars",
+  current_title: "Software Development Engineer I (SDE-1)",
+  total_experience: "1.5 years",
+  notice_period: "30 days",
+  current_ctc: "450000",
+  expected_ctc: "800000",
+  relocation: "Yes",
+  work_authorization: "India only",
+  needs_sponsorship: "No",
+  gender: "Male",
+  disability: "No",
+  unlabeled_address: "current",
+  current_address: { line1: "", line2: "", city: "Mohali", state: "Punjab", postal_code: "", country: "India" },
+  permanent_address: { line1: "Jhajhar", line2: "", city: "Bulandshahr", state: "Uttar Pradesh", postal_code: "203203", country: "India" },
+  education_history: [
+    {
+      institution: "Lovely Professional University",
+      qualification: "B.Tech",
+      field: "Computer Science and Engineering",
+      start_month: "2022-08",
+      end_year: "2026",
+      start_date: "2022-08-11",
+      end_date: "2026-06-14",
+      grade: "8.41/10",
+    },
+  ],
+  employment_history: [
+    {
+      company: "Sifars",
+      title: "Software Development Engineer I (SDE-1)",
+      current: true,
+      start_month: "2026-01",
+      end_month: "",
+      industry: "IT Services and IT Consulting",
+      summary: "Built full-stack web apps and REST APIs with TypeScript, React, Node.js and PostgreSQL.",
+    },
+    {
+      company: "Macbease Connections Pvt. Ltd.",
+      title: "Software Development Intern",
+      current: false,
+      start_month: "2024-11",
+      end_month: "2025-03",
+      industry: "",
+      summary: "Helped migrate a static site to MERN and built event and signup pages.",
+    },
+  ],
+};
+
+test("Zoho Recruit (any tenant): extracts real labels, never sends rec-form IDs, fills LPU-only education, Sifars + Macbease work + summaries, and keeps Mohali separate from Bulandshahr", async ({ page }) => {
+  await page.route("https://5dvdc.zohorecruit.in/jobs/Careers/43360000004846702/Jr-Frontend-Engineer", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html><head><title>Jr Frontend Engineer - 5D VDC Services</title></head><body>
+      <h1 class="cw-job-title">Jr Frontend Engineer</h1>
+      <form>
+        <div class="rec-form-field">
+          <span class="crc-label">Why do you want to join 5D VDC?</span>
+          <div class="input-wrap"><textarea name="rec-form_43360000001500311" required></textarea></div>
+        </div>
+        <div class="rec-form-field">
+          <div class="input-wrap"><textarea id="mystery" name="rec-form_43360000009999999" required></textarea></div>
+        </div>
+        <fieldset><legend>Address</legend>
+          <label>City<input id="cur-city" autocomplete="address-level2"></label>
+          <label>State<input id="cur-state" autocomplete="address-level1"></label>
+        </fieldset>
+        <fieldset><legend>Permanent Address</legend>
+          <label>Street<input id="perm-street" autocomplete="address-line1"></label>
+          <label>City<input id="perm-city" autocomplete="address-level2"></label>
+          <label>Postal Code<input id="perm-zip" autocomplete="postal-code"></label>
+        </fieldset>
+        ${[0, 1].map((i) => `<div>
+          <label>Institute / School<input name="4336000000204149_${i}"></label>
+          <label>Major / Department<input name="4336000000204151_${i}"></label>
+          <label>Degree<input name="4336000000204153_${i}"></label>
+        </div>`).join("")}
+        ${[0, 1, 2].map((i) => `<div>
+          <label>Company<input name="4336000000204225_${i}"></label>
+          <label>Occupation / Title<input name="4336000000204223_${i}"></label>
+          <label>Summary<textarea name="4336000000204227_${i}"></textarea></label>
+          <label>I currently work here<input type="checkbox" name="4336000000204231_${i}"></label>
+        </div>`).join("")}
+      </form></body></html>`,
+    }),
+  );
+  await page.goto("https://5dvdc.zohorecruit.in/jobs/Careers/43360000004846702/Jr-Frontend-Engineer");
+  await page.addScriptTag({ path: path.join(__dirname, "../core.js") });
+
+  const ctx = await page.evaluate(() => (globalThis as any).DotCore.extractPageContext());
+  expect(ctx.hostCompany).toBe("5dvdc");
+  expect(ctx.jobTitle).toBe("Jr Frontend Engineer");
+  expect(ctx.reqId).toBe("43360000004846702");
+
+  const result = await page.evaluate(async (p) => {
+    const C = (globalThis as any).DotCore;
+    const plan = C.plan(C.scan(), p, {});
+    for (const item of plan) if (item.status === "fill" || item.status === "correct") await C.apply(item);
+    const vals = (sel: string) => [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(sel)].map((x) => x.value);
+    const aiQs = C.questionsFor(plan).map((q: any) => q.question);
+    return {
+      aiQs,
+      curCity: (document.getElementById("cur-city") as HTMLInputElement).value,
+      curState: (document.getElementById("cur-state") as HTMLInputElement).value,
+      permStreet: (document.getElementById("perm-street") as HTMLInputElement).value,
+      permCity: (document.getElementById("perm-city") as HTMLInputElement).value,
+      permZip: (document.getElementById("perm-zip") as HTMLInputElement).value,
+      schools: vals('[name^="4336000000204149_"]'),
+      majors: vals('[name^="4336000000204151_"]'),
+      degrees: vals('[name^="4336000000204153_"]'),
+      companies: vals('[name^="4336000000204225_"]'),
+      titles: vals('[name^="4336000000204223_"]'),
+      summaries: vals('[name^="4336000000204227_"]'),
+      currentFlags: [...document.querySelectorAll<HTMLInputElement>('[name^="4336000000204231_"]')].map((x) => x.checked),
+    };
+  }, VISHAL_PROFILE);
+
+  // Only the real labeled question goes to AI — NEVER rec-form IDs and NEVER employment Summary textareas!
+  expect(result.aiQs).toEqual(["Why do you want to join 5D VDC?"]);
+  // Address separation: Mohali for unlabeled/current, Bulandshahr ONLY for permanent
+  expect(result.curCity).toBe("Mohali");
+  expect(result.curState).toBe("Punjab");
+  expect(result.permStreet).toBe("Jhajhar");
+  expect(result.permCity).toBe("Bulandshahr");
+  expect(result.permZip).toBe("203203");
+  // Education: LPU only, second row stays blank
+  expect(result.schools).toEqual(["Lovely Professional University", ""]);
+  expect(result.majors).toEqual(["Computer Science and Engineering", ""]);
+  expect(result.degrees).toEqual(["B.Tech", ""]);
+  // Employment: Sifars + Macbease with exact profile summaries, third row stays blank
+  expect(result.companies).toEqual(["Sifars", "Macbease Connections Pvt. Ltd.", ""]);
+  expect(result.titles).toEqual(["Software Development Engineer I (SDE-1)", "Software Development Intern", ""]);
+  expect(result.summaries[0]).toContain("TypeScript, React, Node.js");
+  expect(result.summaries[1]).toContain("MERN");
+  expect(result.summaries[2]).toBe("");
+  expect(result.currentFlags).toEqual([true, false, false]);
+});
+
+test("Oracle Cloud, SAPSF, iCIMS, TechExtensor, Google Careers: blocks sensitive facts, CAPTCHAs, banners, alternate contacts, and icon noise", async ({ page }) => {
+  await page.route("https://hcbt.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/26001", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html><head><title>Apply - Example Corp</title></head><body>
+      <header><input aria-label="Search" placeholder="Search jobs"></header>
+      <div class="hero"><h1>Apply: AI Engineering Fresher TechExtensor · Fields marked * are required.</h1></div>
+      <form>
+        <label for="email">Primary Email</label><input id="email" name="contactEmail" type="email">
+        <label for="alt-email">Alternate Email</label><input id="alt-email" name="AlternateEmail" type="email">
+        <label for="phone">Primary Phone</label><input id="phone" name="cellPhone" type="tel">
+        <label for="alt-phone">Alternate Phone</label><input id="alt-phone" name="homePhone" type="tel">
+        <label for="dob-y">Date of Birth Year</label><input id="dob-y" required>
+        <label for="dob-m">Date of Birth Month</label><input id="dob-m" required>
+        <label for="marital">Marital Status</label><select id="marital" required><option value="">Select</option><option>Single</option><option>Married</option></select>
+        <label for="pan">PAN ID (Format: AAAAA####A)</label><input id="pan" required>
+        <label for="father">Father's name</label><input id="father" required>
+        <label for="math">Solve the math problem shown in the image to continue.</label><input id="math" required>
+        <label for="tw">Please provide your Twitter profile URL</label><input id="tw">
+        <label for="suffix">Suffix</label><input id="suffix">
+        <label for="month-pick">Month March</label><select id="month-pick"><option value="">Select</option><option>March</option></select>
+        <label for="skills-q">What skills do you have? <span class="material-icons" aria-hidden="true">work_outline</span></label><textarea id="skills-q"></textarea>
+        <label><input type="checkbox" id="disc" name="Disclaimer"> I, hereby confirm to the best of my knowledge that all information is true.</label>
+      </form></body></html>`,
+    }),
+  );
+  await page.goto("https://hcbt.fa.em2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/26001");
+  await startExtension(page);
+
+  await expect(page.locator("#email")).toHaveValue("vishal.sharma@sifars.com");
+  await expect(page.locator("#alt-email")).toHaveValue("");
+  await expect(page.locator("#phone")).toHaveValue("+91 9876543210");
+  await expect(page.locator("#alt-phone")).toHaveValue("");
+  await expect(page.locator("#dob-y")).toHaveValue("");
+  await expect(page.locator("#dob-m")).toHaveValue("");
+  await expect(page.locator("#marital")).toHaveValue("");
+  await expect(page.locator("#pan")).toHaveValue("");
+  await expect(page.locator("#father")).toHaveValue("");
+  await expect(page.locator("#math")).toHaveValue("");
+  await expect(page.locator("#tw")).toHaveValue("");
+  await expect(page.locator("#suffix")).toHaveValue("");
+  await expect(page.locator("#disc")).not.toBeChecked();
+
+  const asked = (await questions(page)).map((q) => q.question);
+  // ONLY the genuine skills question should go to AI, with the icon text stripped cleanly!
+  expect(asked).toEqual(["What skills do you have?"]);
+});
+
+test("UX: optional fields get Ask dot + batch Ask dot (open), unclear box lets user type question, rescan uses cache, and guide/report buttons work clearly", async ({ page }) => {
+  await page.route("https://careers.ux-test.example/apply", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html><head><title>Full Stack Engineer at Acme</title></head><body>
+      <form>
+        <label for="why">Why do you want to join Acme?</label><textarea id="why"></textarea>
+        <label for="opt">Optional note</label><input id="opt" type="text">
+        <div class="mystery-wrap"><textarea id="mystery" name="rec-form_43360000007777777" required></textarea></div>
+      </form></body></html>`,
+    }),
+  );
+  await page.goto("https://careers.ux-test.example/apply");
+  await startExtension(page);
+
+  const panel = page.locator("#dot-apply-panel-host");
+  // Automatic pass asks ONLY the clear required/textarea question, NOT the opaque box and NOT the short optional input
+  expect((await questions(page)).map((q) => q.question)).toEqual(["Why do you want to join Acme?"]);
+  await expect(page.locator("#why")).toHaveValue(/Test answer: Why do you want to join Acme/);
+  await expect(page.locator("#opt")).toHaveValue("");
+  await expect(page.locator("#mystery")).toHaveValue("");
+
+  // Inline Ask dot appears when focusing the optional short input
+  await page.locator("#opt").focus();
+  await expect(page.locator("#dot-ask-marker").getByRole("button", { name: "Ask dot" })).toBeVisible();
+
+  // Batch "Ask dot (1 open)" button drafts the remaining optional open question
+  const askOpen = panel.locator("button.askopen");
+  await expect(askOpen).toBeVisible();
+  await expect(askOpen).toContainText("Ask dot (1 open)");
+  await askOpen.click();
+  await expect(page.locator("#opt")).toHaveValue(/Test answer: Optional note/);
+
+  // Unclear-label box shows custom question input; typing a question and clicking Ask dot fills it cleanly
+  const mysteryRow = panel.locator(".row").filter({ hasText: "(question unclear)" });
+  await expect(mysteryRow).toBeVisible();
+  await mysteryRow.locator("input.customq").fill("What is your proudest full-stack project?");
+  await mysteryRow.getByRole("button", { name: "Ask dot" }).click();
+  await expect(page.locator("#mystery")).toHaveValue(/Test answer: What is your proudest full-stack project/);
+
+  // Help guide (?) explains every button clearly
+  await panel.locator("button.helpbtn").click();
+  await expect(panel.locator(".guide")).toBeVisible();
+  await expect(panel.locator(".guide")).toContainText("Report layout");
+
+  // Report broken form layout button shows clear toast
+  await panel.locator("button.capture").click();
+  await expect(panel.locator(".err")).toContainText("Saved form layout");
+
+  // Filter tabs narrow rows cleanly
+  await panel.locator('.tab[data-f="ai"]').click();
+  const visibleAiRows = await panel.locator(".row").count();
+  expect(visibleAiRows).toBe(3);
+
+  // Re-scanning does NOT duplicate AI calls for already-cached questions
+  const countBefore = (await questions(page)).length;
+  await page.evaluate(() => new Promise((res) => (window as any).__listeners[0]({ cmd: "rescan" }, {}, res)));
+  await page.waitForTimeout(400);
+  expect((await questions(page)).length).toBe(countBefore);
+  expect((await rows(page)).some((r) => r.status === "pending")).toBe(false);
+});
+
+test("Page context extraction detects Indeed SmartApply, Workday, iCIMS, and JSON-LD JobPosting", async ({ page }) => {
+  await page.route("https://smartapply.indeed.com/beta/indeedapply/form/questions-module/questions/3", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html><head><title>Indeed Apply</title></head><body>
+      <div class="ia-JobHeader"><div data-testid="jobTitle">Full Stack Engineer</div><div data-testid="companyName">Razorpay</div></div></body></html>`,
+    }),
+  );
+  await page.goto("https://smartapply.indeed.com/beta/indeedapply/form/questions-module/questions/3");
+  await page.addScriptTag({ path: path.join(__dirname, "../core.js") });
+  const indeedCtx = await page.evaluate(() => (globalThis as any).DotCore.extractPageContext());
+  expect(indeedCtx.company).toBe("Razorpay");
+  expect(indeedCtx.jobTitle).toBe("Full Stack Engineer");
+
+  await page.route("https://q2ebanking.wd5.myworkdayjobs.com/en-US/Q2/job/Bangalore/Software-Engineer_R123456", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html><head><title>Software Engineer</title>
+      <script type="application/ld+json">{"@type":"JobPosting","title":"Software Engineer I","hiringOrganization":{"name":"Q2 eBanking"},"identifier":{"value":"7654321"}}</script>
+      </head><body><h1>Software Engineer I</h1></body></html>`,
+    }),
+  );
+  await page.goto("https://q2ebanking.wd5.myworkdayjobs.com/en-US/Q2/job/Bangalore/Software-Engineer_R123456");
+  await page.addScriptTag({ path: path.join(__dirname, "../core.js") });
+  const wdCtx = await page.evaluate(() => (globalThis as any).DotCore.extractPageContext());
+  expect(wdCtx.company).toBe("Q2 eBanking");
+  expect(wdCtx.hostCompany).toBe("q2ebanking");
+  expect(wdCtx.jobTitle).toBe("Software Engineer I");
+  expect(wdCtx.reqId).toBe("7654321");
+});

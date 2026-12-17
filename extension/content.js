@@ -5,7 +5,11 @@
   if (window !== window.top && /(^|\.)(recaptcha\.net|hcaptcha\.com|google\.com|googleapis\.com|gstatic\.com|stripe\.com|doubleclick\.net|youtube\.com|vimeo\.com|facebook\.com|twitter\.com|cloudflare\.com|challenges\.cloudflare\.com)$/.test(location.hostname)) return;
   const C = globalThis.DotCore;
   const isTop = window === window.top;
-  const S = { started: false, items: [], processed: new WeakSet(), touched: new WeakSet(), setBy: new WeakMap(), observer: null, timer: null, profile: null, jobId: null, frameId: null, busy: false, resume: null, fixedOnly: false };
+  const S = {
+    started: false, items: [], processed: new WeakSet(), touched: new WeakSet(), setBy: new WeakMap(),
+    answerCache: new Map(), observer: null, timer: null, profile: null, jobId: null, jobPlatform: "",
+    pageContext: null, frameId: null, busy: false, resume: null, fixedOnly: false,
+  };
   globalThis.__dotApply = S;
 
   const send = (msg) => new Promise((resolve) => {
@@ -33,19 +37,35 @@
     return el.value ?? el.getAttribute("aria-valuetext") ?? el.textContent;
   }
 
+  function cacheKey(question) {
+    return `${S.jobId || location.hostname}|${C.norm(question)}`;
+  }
+
   function report() {
-    const rows = S.items.map((it, idx) => ({ idx, label: it.field.label || "(no label)", status: it.ui, value: it.shown ?? (it.value != null ? String(it.value) : ""), note: it.note || "",
-      source: it.source, kind: it.kind, canAsk: C.canAsk(it), working: !!it.asking, draft: it.draft || "" }));
+    const rows = S.items.map((it, idx) => ({
+      idx,
+      label: it.customQuestion || it.field.label || "(question unclear)",
+      status: it.ui,
+      value: it.shown ?? (it.value != null ? String(it.value) : ""),
+      note: it.note || "",
+      source: it.source,
+      kind: it.kind,
+      canAsk: C.canAsk(it),
+      needsPrompt: Boolean(C.needsCustomQuestion?.(it) && !it.customQuestion),
+      working: !!it.asking,
+      draft: it.draft || "",
+      optional: !it.field.required && !it.kind && it.ui === "check" && !it.value && !it.draft,
+    }));
     send({ cmd: "report", rows, url: location.href, title: document.title, platform: C.platform() });
   }
 
-  // Anything you type, pick or click is yours: dot never writes to it again (not on Start, not on Fill new fields).
+  // Anything you type, pick or click is yours: dot never writes to it again (not on Start, not on Scan new step).
   const PANEL_ID = "dot-apply-panel-host";
   function noteUserEdit(e) {
     if (!e.isTrusted) return;
     if (e.type === "keydown" && (e.key === "Tab" || e.key === "Shift" || e.key === "Alt" || e.key === "Control" || e.key === "Meta")) return;
     const path = e.composedPath();
-    if (path.some((n) => n.id === PANEL_ID)) return;
+    if (path.some((n) => n.id === PANEL_ID || n.id === "dot-ask-marker")) return;
     for (const n of path) { if (n === document.body || n === document.documentElement || n === document) break; if (n.nodeType === 1) S.touched.add(n); }
   }
   const EDIT_EVENTS = ["input", "change", "keydown", "pointerdown"];
@@ -74,7 +94,10 @@
       if (!fields.length) return;
       fields.forEach((f) => S.processed.add(f.el));
       const pendingElements = new Set(fields.map((f) => f.el));
-      const plan = C.plan(visibleFields, S.profile, { jobPlatform: S.jobPlatform || "", platformName: C.platform() === "generic" ? "Company website" : C.platform()[0].toUpperCase() + C.platform().slice(1) }).filter((item) => pendingElements.has(item.field.el));
+      const plan = C.plan(visibleFields, S.profile, {
+        jobPlatform: S.jobPlatform || "",
+        platformName: C.platform() === "generic" ? "Company website" : C.platform()[0].toUpperCase() + C.platform().slice(1),
+      }).filter((item) => pendingElements.has(item.field.el));
       // 1) fixed values from the profile: instant, no AI
       for (const it of plan) {
         S.items.push(it);
@@ -96,7 +119,10 @@
         if (it.ui) outline(targetEl(it.field), it.ui === "pending" ? "check" : it.ui);
       }
       for (const it of S.items) if (!it.ui && C.canAsk(it)) {
-        it.ui = "check"; it.note = "Ask dot for a draft if you need one.";
+        it.ui = "check";
+        it.note = C.needsCustomQuestion?.(it)
+          ? "Optional box (question unclear) — type a question below or fill directly."
+          : "Optional field — click Ask dot if you want a draft.";
       }
       S.items = S.items.filter((i) => i.ui);
       report();
@@ -109,10 +135,10 @@
         outline(targetEl(it.field), it.ui);
       }
       report();
-      // Keep automatic answers. Send independent batches so a long form cannot exceed the API's batch limit.
-      const ai = plan.filter((item) => item.status === "ai" && C.canAsk(item));
+      // 3) automatic AI answers for required / clear open-ended questions (batched & deduplicated)
+      const ai = plan.filter((item) => item.status === "ai" && C.canAsk(item) && !C.needsCustomQuestion?.(item));
       for (let offset = 0; S.started && offset < ai.length; offset += 8) {
-        await askFields(ai.slice(offset, offset + 8).filter((item) => !item.askedManually));
+        await askFields(ai.slice(offset, offset + 8).filter((item) => !item.askedManually), false);
       }
     } finally {
       S.busy = false;
@@ -125,7 +151,9 @@
     if (!init?.ok) { if (isTop) Panel.error(init?.error || "Open the extension options and add your dashboard token."); return; }
     const profileChanged = S.profile && JSON.stringify(S.profile) !== JSON.stringify(init.profile);
     S.profile = init.profile; S.jobId = init.jobId || null; S.started = true;
-    S.jobPlatform = (init.matches || []).find((m) => m.id === S.jobId)?.platform || "";
+    S.pageContext = init.pageContext || (C.extractPageContext ? C.extractPageContext() : null);
+    const allKnown = [...(init.matches || []), ...(init.readyJobs || [])];
+    S.jobPlatform = allKnown.find((m) => m.id === S.jobId)?.platform || "";
     if (opts.rescan || profileChanged) { S.processed = new WeakSet(); S.items = []; clearOutlines(); }
     trackEdits(true);
     await processNew();   // one pass over what is on screen now. dot does not keep watching the page.
@@ -146,16 +174,24 @@
       const root = askMarker.attachShadow({ mode: "open" });
       const button = document.createElement("button");
       button.type = "button";
-      button.style.cssText = "font:600 12px system-ui;padding:5px 9px;background:#4f46e5;color:white;border:0;border-radius:7px;cursor:pointer";
+      button.style.cssText = "font:600 12px system-ui;padding:5px 10px;background:#4f46e5;color:white;border:0;border-radius:7px;box-shadow:0 4px 12px rgba(79,70,229,.35);cursor:pointer";
       button.addEventListener("pointerdown", (event) => event.preventDefault());
-      button.addEventListener("click", () => { if (focused) regen(S.items.indexOf(focused)); });
+      button.addEventListener("click", () => {
+        if (!focused) return;
+        const idx = S.items.indexOf(focused);
+        if (C.needsCustomQuestion?.(focused) && !focused.customQuestion) {
+          send({ cmd: "focusPrompt", idx });
+          return;
+        }
+        regen(idx);
+      });
       root.appendChild(button); askMarker.button = button;
       document.documentElement.append(askMarker);
     }
-    askMarker.button.textContent = focused.asking ? "Asking dot…" : "Ask dot";
+    askMarker.button.textContent = focused.asking ? "Asking dot…" : (focused.ui === "ai" ? "Ask dot again" : "Ask dot");
     askMarker.button.disabled = !!focused.asking;
-    askMarker.style.left = `${Math.max(8, Math.min(box.right - 78, innerWidth - 92))}px`;
-    askMarker.style.top = `${Math.max(8, box.bottom + 4 > innerHeight - 28 ? box.top - 26 : box.bottom + 4)}px`;
+    askMarker.style.left = `${Math.max(8, Math.min(box.right - 88, innerWidth - 104))}px`;
+    askMarker.style.top = `${Math.max(8, box.bottom + 4 > innerHeight - 28 ? box.top - 28 : box.bottom + 4)}px`;
   }
   document.addEventListener("focusin", (event) => {
     if (event.target === askMarker) return;
@@ -175,26 +211,45 @@
     if (!batch.length) return;
     report(); showAskMarker();
     try {
-      for (const { it } of batch) {
+      const toSend = [];
+      const cachedHits = new Map();
+      for (const entry of batch) {
+        const { it, id } = entry;
         if (it.field.kind === "combobox" && !it.field.options?.length) it.field.options = await C.peekOptions(it.field.el);
-      }
-      const payload = batch.map(({ it, id }) => C.questionFor(it, id)).filter((q) => q.question.trim().length >= 2);
-      const page = new URL(location.href); page.search = ""; page.hash = "";
-      const reply = payload.length ? await send({ cmd: "answers", jobId, url: page.href, manual, questions: payload }) : null;
-      for (const { it, id, before } of batch) {
-        const answer = reply?.answers?.find((row) => row.id === id);
-        if (!answer?.answer) { it.ui = "check"; it.note = answer?.warning || reply?.error || "No usable answer returned. Click Ask dot to try this question on its own."; }
-        else if (!S.started || S.jobId !== jobId || !C.visible(it.field.el) || before !== fieldState(it.field) ||
-          (manual && before && before !== S.setBy.get(it.field.el))) {
-          it.ui = "check"; it.note = "Existing value kept. Review the draft below."; it.draft = answer.answer;
+        const qObj = C.questionFor(it, id, it.customQuestion);
+        if (!qObj.question || qObj.question.trim().length < 2) continue;
+        // Reuse cached answer on automatic passes so identical questions are never asked twice.
+        const ck = cacheKey(qObj.question);
+        if (!manual && !qObj.options?.length && S.answerCache.has(ck)) {
+          cachedHits.set(id, S.answerCache.get(ck));
         } else {
-          const shown = await C.apply(it, answer.answer);
-          if (shown) {
-            it.shown = shown; it.value = answer.answer; it.source = "ai";
-            S.setBy.set(it.field.el, fieldState(it.field)); it.ui = "ai";
-            it.note = reply?.fallback || "AI answer: read before submitting.";
+          toSend.push(qObj);
+        }
+      }
+      const page = new URL(location.href); page.search = ""; page.hash = "";
+      const reply = toSend.length ? await send({ cmd: "answers", jobId, url: page.href, manual, pageContext: S.pageContext, questions: toSend }) : { answers: [] };
+      for (const { it, id, before } of batch) {
+        const answer = cachedHits.has(id)
+          ? { id, answer: cachedHits.get(id) }
+          : reply?.answers?.find((row) => row.id === id);
+        if (!answer?.answer) {
+          it.ui = "check";
+          it.note = answer?.warning || reply?.error || "No usable answer returned. Click Ask dot to try this question on its own.";
+        } else {
+          const qText = C.questionText(it.field, it.customQuestion);
+          if (qText && !it.field.options?.length) S.answerCache.set(cacheKey(qText), answer.answer);
+          if (!S.started || S.jobId !== jobId || !C.visible(it.field.el) || before !== fieldState(it.field) ||
+            (manual && before && before !== S.setBy.get(it.field.el))) {
+            it.ui = "check"; it.note = "Existing value kept. Review the draft below."; it.draft = answer.answer;
           } else {
-            it.ui = "check"; it.note = "Couldn’t place this answer. Copy the draft or try again."; it.draft = answer.answer;
+            const shown = await C.apply(it, answer.answer);
+            if (shown) {
+              it.shown = shown; it.value = answer.answer; it.source = "ai";
+              S.setBy.set(it.field.el, fieldState(it.field)); it.ui = "ai";
+              it.note = reply?.fallback || "AI answer — review before submitting.";
+            } else {
+              it.ui = "check"; it.note = "Couldn’t place this answer. Copy the draft or try again."; it.draft = answer.answer;
+            }
           }
         }
         if (S.started) outline(targetEl(it.field), it.ui);
@@ -209,11 +264,24 @@
       if (S.started) { report(); showAskMarker(); }
     }
   }
-  async function regen(idx) {
+  async function regen(idx, customQuestion) {
     const it = S.items[idx];
     if (!S.started || !it || it.asking || !C.canAsk(it)) return;
+    if (customQuestion && String(customQuestion).trim().length >= 2) it.customQuestion = String(customQuestion).trim();
+    if (C.needsCustomQuestion?.(it) && !it.customQuestion) {
+      it.note = "Type what this box is asking above, then click Ask dot.";
+      report();
+      return;
+    }
     it.askedManually = true;
     await askFields([it], true);
+  }
+  async function askOpenQuestions() {
+    if (!S.started) return;
+    const open = S.items.filter((it) => !it.asking && C.canAsk(it) && !C.needsCustomQuestion?.(it) && it.ui === "check" && !fieldState(it.field));
+    for (let offset = 0; S.started && offset < open.length; offset += 8) {
+      await askFields(open.slice(offset, offset + 8), false);
+    }
   }
   async function setValue(idx, value) {
     const it = S.items[idx]; if (!it) return;
@@ -231,14 +299,16 @@
     (async () => {
       if (msg.cmd === "open") { if (isTop) await Panel.mount(); trackEdits(true); reply({ ok: true }); return; }   // panel only: nothing is filled until you press Start
       if (msg.cmd === "start") { if (isTop) await Panel.mount(); await start(msg); reply({ ok: true }); return; }
-      if (msg.cmd === "job") { S.jobId = msg.jobId; S.resume = null; reply({ ok: true }); return; }
+      if (msg.cmd === "job") { S.jobId = msg.jobId; S.resume = null; S.answerCache.clear(); reply({ ok: true }); return; }
       if (msg.cmd === "rescan") { await start({ rescan: true }); reply({ ok: true }); return; }
+      if (msg.cmd === "askOpen") { await askOpenQuestions(); reply({ ok: true }); return; }
       if (msg.cmd === "stop") { stop(); reply({ ok: true }); return; }
       if (msg.cmd === "jump") { jump(msg.idx); reply({ ok: true }); return; }
-      if (msg.cmd === "regen") { await regen(msg.idx); reply({ ok: true }); return; }
+      if (msg.cmd === "regen") { await regen(msg.idx, msg.customQuestion); reply({ ok: true }); return; }
       if (msg.cmd === "set") { await setValue(msg.idx, msg.value); reply({ ok: true }); return; }
       if (msg.cmd === "capture") { reply({ fields: C.capture(C.scan()), url: location.href }); return; }
       if (msg.cmd === "rows" && isTop) { Panel.update(msg); reply({ ok: true }); return; }
+      if (msg.cmd === "focusPrompt" && isTop) { Panel.focusPrompt(msg.idx); reply({ ok: true }); return; }
       reply({ ok: false });
     })();
     return true;
@@ -246,42 +316,104 @@
 
   // ---------------- the panel (top frame only, in a shadow root so the page's CSS can't break it) ----------------
   const Panel = {
-    host: null, root: null, frames: new Map(), session: null,
+    host: null, root: null, frames: new Map(), session: null, filter: "all",
     async mount() {
       if (this.host?.isConnected) return;
       this.host = document.createElement("div"); this.host.id = "dot-apply-panel-host";
       this.host.style.cssText = "all:initial;position:fixed;top:12px;right:12px;z-index:2147483647;";
       this.root = this.host.attachShadow({ mode: "open" });
-      this.root.innerHTML = `<style>${CSS_TEXT}</style><div class="p"><header><b>dot</b> Apply Assistant <span class="plat"></span><button class="x" title="Close and stop">✕</button></header>
-        <div class="job"></div><div class="sum"><span class="y">Not started. Pick the job, then press Start.</span></div><div class="err"></div><div class="list"></div>
-        <footer><button class="startbtn primary">Start</button><button class="rescan" hidden>Fill new fields</button><button class="capture" title="Send this form's structure (no answers) to dot">Capture for dot</button><button class="applied primary">Mark applied</button></footer>
-        <p class="foot">Press <b>Start</b> to fill what is on screen once. dot then leaves the page alone: it does not watch it, and it never changes a field you edited. Press <b>✕</b> to close. dot never presses Submit.</p></div>`;
+      this.root.innerHTML = `<style>${CSS_TEXT}</style><div class="p">
+        <header><b>dot</b> Apply Assistant <span class="plat"></span>
+          <button class="helpbtn" title="What every button does">?</button>
+          <button class="x" title="Close panel and clear highlights">✕</button>
+        </header>
+        <div class="guide" hidden>
+          <b>What each button does</b>
+          <ul>
+            <li><b>Start / Scan new step</b> — Fills visible profile fields, attaches this job’s resume PDF, and drafts required open-ended answers once. On multi-step forms, press <b>Scan new step</b> on each new page.</li>
+            <li><b>Ask dot</b> (on any field or <b>Ask dot · open</b>) — Asks dot to draft or rewrite an answer for a specific question (including optional boxes).</li>
+            <li><b>Mark applied</b> — Moves this job to <i>Applied</i> in Company Records after you submit yourself.</li>
+            <li><b>Report layout</b> — Saves only this form’s blank field structure (never your answers) so dot can fix autofill bugs on this site.</li>
+          </ul>
+        </div>
+        <div class="job"></div>
+        <div class="sum"><span class="y">Not started. Confirm the job above, then press Start.</span></div>
+        <div class="tabs" hidden>
+          <button class="tab active" data-f="all">All</button>
+          <button class="tab" data-f="review">For you</button>
+          <button class="tab" data-f="ai">AI drafts</button>
+          <button class="tab" data-f="filled">Filled</button>
+        </div>
+        <div class="err"></div>
+        <div class="list"></div>
+        <footer>
+          <button class="startbtn primary" title="Fill visible fields once using your profile and this job's resume">Start</button>
+          <button class="rescan primary" hidden title="Scan and fill newly revealed fields on the next step (keeps your edits)">Scan new step</button>
+          <button class="askopen" hidden title="Ask dot to draft answers for all remaining unanswered questions on this step">Ask dot (open)</button>
+          <button class="applied" title="Mark this job as Applied in Company Records after you submit">Mark applied</button>
+        </footer>
+        <div class="util">
+          <button class="capture linkbtn" title="Save only this form's blank field structure (no answers) so dot can fix autofill bugs on this site">Report broken form layout</button>
+          <span>Never submits · Keeps your edits</span>
+        </div>
+      </div>`;
       document.documentElement.appendChild(this.host);
       const $ = (s) => this.root.querySelector(s);
       $(".x").onclick = () => send({ cmd: "broadcast", payload: { cmd: "stop" } });
-      $(".startbtn").onclick = () => { this.root.querySelector(".startbtn").hidden = true; this.root.querySelector(".rescan").hidden = false; send({ cmd: "broadcast", payload: { cmd: "start" } }); };
+      $(".helpbtn").onclick = () => { const g = $(".guide"); g.hidden = !g.hidden; };
+      $(".startbtn").onclick = () => { $(".startbtn").hidden = true; $(".rescan").hidden = false; send({ cmd: "broadcast", payload: { cmd: "start" } }); };
       $(".rescan").onclick = () => send({ cmd: "broadcast", payload: { cmd: "rescan" } });
-      $(".capture").onclick = async () => { const r = await send({ cmd: "capture" }); this.toast(r?.ok ? `Form sent to dot (${r.count} fields). Thanks!` : r?.error || "Capture failed"); };
+      $(".askopen").onclick = () => send({ cmd: "broadcast", payload: { cmd: "askOpen" } });
+      $(".capture").onclick = async () => {
+        const r = await send({ cmd: "capture" });
+        this.toast(r?.ok ? `Saved form layout (${r.count} blank fields, no answers) so dot can debug this site.` : r?.error || "Layout report failed");
+      };
       $(".applied").onclick = async () => {
         if (!this.session?.jobId) { this.toast("Pick the job first"); return; }
         if (!confirm("Mark this job as Applied in Company Records? Only do this after you have submitted the application.")) return;
         const r = await send({ cmd: "applied", jobId: this.session.jobId, url: location.href });
         this.toast(r?.ok ? (r.changed ? "Marked Applied in the dashboard" : `Already ${r.stage}`) : r?.error || "Couldn’t update the dashboard");
       };
+      this.root.querySelectorAll(".tab").forEach((btn) => {
+        btn.onclick = () => {
+          this.filter = btn.dataset.f;
+          this.root.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b === btn));
+          this.renderRows();
+        };
+      });
       this.session = await send({ cmd: "session" });
       this.renderJob();
     },
     remove() { this.host?.remove(); this.host = null; },
     error(t) { this.mount().then(() => { this.root.querySelector(".err").textContent = t; }); },
-    toast(t) { const e = this.root.querySelector(".err"); e.textContent = t; e.classList.add("ok"); setTimeout(() => { e.textContent = ""; e.classList.remove("ok"); }, 4000); },
+    toast(t) { const e = this.root.querySelector(".err"); e.textContent = t; e.classList.add("ok"); setTimeout(() => { e.textContent = ""; e.classList.remove("ok"); }, 4500); },
+    focusPrompt(idx) {
+      const inp = this.root?.querySelector(`.row[data-i="${idx}"] input.customq`);
+      if (inp) { inp.scrollIntoView({ behavior: "smooth", block: "center" }); inp.focus(); }
+    },
     renderJob() {
       const s = this.session || {}; const box = this.root.querySelector(".job");
-      const opts = (s.matches || []).map((m) => `<option value="${m.id}" ${m.id === s.jobId ? "selected" : ""}>${esc(m.company)} — ${esc(m.title)}</option>`).join("");
-      box.innerHTML = `<label>Job <select class="jobsel"><option value="">${s.jobId ? "" : "Pick the job for this form…"}</option>${opts}</select></label>
+      const matches = s.matches || [];
+      const ready = (s.readyJobs || []).filter((r) => !matches.some((m) => m.id === r.id));
+      const opt = (m) => `<option value="${m.id}" ${m.id === s.jobId ? "selected" : ""}>${esc(m.company)} — ${esc(m.title)}</option>`;
+      const matchOpts = matches.map(opt).join("");
+      const readyOpts = ready.length ? `<optgroup label="Ready to apply">${ready.map(opt).join("")}</optgroup>` : "";
+      const detected = s.pageContext?.company || s.pageContext?.jobTitle
+        ? `Page: ${esc([s.pageContext.company, s.pageContext.jobTitle].filter(Boolean).join(" · "))}` : "";
+      const badge = s.jobId
+        ? (s.confident ? `<span class="jok">Matched automatically</span>` : `<span class="jok">Job selected</span>`)
+        : `<span class="jwarn">No job linked yet — pick one below for tailored answers &amp; resume</span>`;
+      box.innerHTML = `<div class="jhead">${badge}</div>
+        <label>Job <select class="jobsel"><option value="">${s.jobId ? "— General (no linked job) —" : "Pick the job for this form…"}</option>${matchOpts}${readyOpts}</select></label>
         <div class="srch"><input class="q" placeholder="Search your jobs (company or title)"><button class="go">Find</button></div>
-        <small>${s.jobId ? (s.confident ? "Matched to this page automatically." : "Chosen job. Answers and resume use it.") : "Without a job, answers stay general and your default resume is used."}</small>`;
+        ${detected ? `<small class="det">${detected}</small>` : ""}`;
       const sel = box.querySelector(".jobsel");
-      sel.onchange = async () => { await send({ cmd: "setJob", jobId: sel.value || null }); this.session = await send({ cmd: "session" }); this.renderJob(); this.toast("Job set. After Start, press Fill new fields to rewrite answers for it."); };
+      sel.onchange = async () => {
+        await send({ cmd: "setJob", jobId: sel.value || null });
+        this.session = await send({ cmd: "session" });
+        this.renderJob();
+        this.toast("Job set. Press Scan new step (or Start) to use this job’s resume & answers.");
+      };
       box.querySelector(".go").onclick = async () => {
         const q = box.querySelector(".q").value.trim(); if (!q) return;
         const r = await send({ cmd: "search", q }); this.session.matches = r?.matches || []; this.renderJob();
@@ -292,43 +424,84 @@
     update({ frameId, rows }) {
       if (!this.root) return;
       this.frames.set(frameId, rows);
-      this.root.querySelector(".startbtn").hidden = true; this.root.querySelector(".rescan").hidden = false;
+      this.root.querySelector(".startbtn").hidden = true;
+      this.root.querySelector(".rescan").hidden = false;
+      this.renderRows();
+    },
+    renderRows() {
+      if (!this.root) return;
       const all = [...this.frames.entries()].flatMap(([fid, rs]) => rs.map((r) => ({ ...r, frameId: fid })));
       const cnt = (s) => all.filter((r) => r.status === s).length;
-      this.root.querySelector(".sum").innerHTML = `<span class="g">${cnt("filled") + cnt("existing")} filled</span><span class="b">${cnt("corrected")} corrected</span><span class="v">${cnt("ai")} AI answers</span><span class="y">${cnt("check") + cnt("pending")} for you</span><span class="r">${cnt("failed")} failed</span>`;
+      const filledCount = cnt("filled") + cnt("existing") + cnt("corrected");
+      const aiCount = cnt("ai");
+      const reviewCount = cnt("check") + cnt("pending") + cnt("failed");
+      const openAskable = all.filter((r) => r.canAsk && !r.needsPrompt && r.status === "check" && !r.value && !r.draft).length;
+      this.root.querySelector(".sum").innerHTML = `<span class="g">${cnt("filled") + cnt("existing")} filled</span><span class="b">${cnt("corrected")} corrected</span><span class="v">${aiCount} AI drafts</span><span class="y">${cnt("check") + cnt("pending")} for you</span><span class="r">${cnt("failed")} failed</span>`;
+      const tabs = this.root.querySelector(".tabs");
+      tabs.hidden = all.length === 0;
+      tabs.querySelector('[data-f="all"]').textContent = `All (${all.length})`;
+      tabs.querySelector('[data-f="review"]').textContent = `For you (${reviewCount})`;
+      tabs.querySelector('[data-f="ai"]').textContent = `AI drafts (${aiCount})`;
+      tabs.querySelector('[data-f="filled"]').textContent = `Filled (${filledCount})`;
+      const askOpenBtn = this.root.querySelector(".askopen");
+      askOpenBtn.hidden = openAskable === 0;
+      askOpenBtn.textContent = `Ask dot (${openAskable} open)`;
+
+      const filtered = all.filter((r) => {
+        if (this.filter === "review") return r.status === "check" || r.status === "pending" || r.status === "failed";
+        if (this.filter === "ai") return r.status === "ai";
+        if (this.filter === "filled") return r.status === "filled" || r.status === "existing" || r.status === "corrected";
+        return true;
+      });
       const order = { failed: 0, check: 1, pending: 2, ai: 3, corrected: 4, filled: 5, existing: 6 };
-      const list = this.root.querySelector(".list"); const keepOpen = new Set([...list.querySelectorAll("details[open]")].map((d) => d.dataset.k));
-      list.innerHTML = all.sort((a, b) => order[a.status] - order[b.status]).map((r) => {
+      const list = this.root.querySelector(".list");
+      const keepOpen = new Set([...list.querySelectorAll("details[open]")].map((d) => d.dataset.k));
+      const keepPrompts = new Map([...list.querySelectorAll("input.customq")].map((inp) => [inp.dataset.k, inp.value]));
+      list.innerHTML = filtered.sort((a, b) => order[a.status] - order[b.status]).map((r) => {
         const k = `${r.frameId}:${r.idx}`;
-        const edit = (r.status === "ai" || r.status === "check" || r.status === "failed") ? `<details data-k="${k}" ${keepOpen.has(k) ? "open" : ""}><summary>Edit</summary><textarea>${esc(r.draft || r.value)}</textarea><button data-a="set">Use this</button></details>` : "";
-        return `<div class="row ${r.status}" data-f="${r.frameId}" data-i="${r.idx}"><div class="lab" title="Show on page">${esc(r.label)}</div>
-          <div class="val">${esc(r.draft || r.value) || "<i>empty</i>"}</div>${r.note ? `<div class="note" aria-live="polite">${esc(r.note)}</div>` : ""}${r.canAsk ? `<button class="ask" data-a="regen" ${r.working ? "disabled" : ""}>${r.working ? "Asking dot…" : "Ask dot"}</button>` : ""}${edit}</div>`;
-      }).join("") || "<p class='none'>No form fields found here yet. Open the application form, then press Start (or Fill new fields on the next step).</p>";
+        const edit = (r.status === "ai" || r.status === "check" || r.status === "failed") ? `<details data-k="${k}" ${keepOpen.has(k) ? "open" : ""}><summary>Edit / paste</summary><textarea>${esc(r.draft || r.value)}</textarea><button data-a="set">Use this</button></details>` : "";
+        const customPrompt = r.canAsk && r.needsPrompt
+          ? `<div class="cprow"><input class="customq" data-k="${k}" value="${esc(keepPrompts.get(k) || "")}" placeholder="Type what this box asks…"><button class="ask" data-a="regen" ${r.working ? "disabled" : ""}>${r.working ? "Asking dot…" : "Ask dot"}</button></div>`
+          : (r.canAsk ? `<button class="ask" data-a="regen" ${r.working ? "disabled" : ""}>${r.working ? "Asking dot…" : (r.status === "ai" ? "Ask dot again" : "Ask dot")}</button>` : "");
+        return `<div class="row ${r.status}" data-f="${r.frameId}" data-i="${r.idx}"><div class="lab" title="Click to highlight on page">${esc(r.label)}</div>
+          <div class="val">${esc(r.draft || r.value) || "<i>empty</i>"}</div>${r.note ? `<div class="note" aria-live="polite">${esc(r.note)}</div>` : ""}${customPrompt}${edit}</div>`;
+      }).join("") || (all.length ? "<p class='none'>Nothing in this filter.</p>" : "<p class='none'>No form fields found here yet. Open the application form, then press Start (or Scan new step on the next page).</p>");
       list.querySelectorAll(".row").forEach((row) => {
         const frameId = Number(row.dataset.f), idx = Number(row.dataset.i);
         row.querySelector(".lab").onclick = () => send({ cmd: "toFrame", frameId, payload: { cmd: "jump", idx } });
         row.querySelector("[data-a=set]")?.addEventListener("click", () => send({ cmd: "toFrame", frameId, payload: { cmd: "set", idx, value: row.querySelector("textarea").value } }));
-        row.querySelector("[data-a=regen]")?.addEventListener("click", () => send({ cmd: "toFrame", frameId, payload: { cmd: "regen", idx } }));
+        row.querySelector("[data-a=regen]")?.addEventListener("click", () => {
+          const customQuestion = row.querySelector("input.customq")?.value?.trim() || "";
+          send({ cmd: "toFrame", frameId, payload: { cmd: "regen", idx, customQuestion } });
+        });
       });
     },
   };
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const CSS_TEXT = `
-  .p{font:13px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#0f172a;width:380px;max-height:calc(100vh - 24px);display:flex;flex-direction:column;background:#fff;border:1px solid #e2e8f0;border-radius:14px;box-shadow:0 12px 40px rgba(15,23,42,.22);overflow:hidden}
+  .p{font:13px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#0f172a;width:396px;max-height:calc(100vh - 24px);display:flex;flex-direction:column;background:#fff;border:1px solid #e2e8f0;border-radius:14px;box-shadow:0 12px 40px rgba(15,23,42,.22);overflow:hidden}
   header{display:flex;align-items:center;gap:6px;padding:10px 12px;background:#4f46e5;color:#fff;font-size:14px}
   header .plat{font-size:11px;background:rgba(255,255,255,.2);border-radius:6px;padding:1px 6px}
-  header .x{margin-left:auto;background:transparent;border:0;color:#fff;font-size:15px;cursor:pointer}
+  header .helpbtn{margin-left:auto;background:rgba(255,255,255,.18);border:0;color:#fff;width:22px;height:22px;border-radius:999px;font-weight:700;padding:0;cursor:pointer;margin-right:2px}
+  header .x{background:transparent;border:0;color:#fff;font-size:15px;cursor:pointer;padding:2px 4px;margin:0}
+  .guide{padding:8px 12px;background:#eef2ff;border-bottom:1px solid #c7d2fe;font-size:11.5px;color:#1e1b4b}
+  .guide ul{margin:4px 0 0 16px;padding:0}.guide li{margin:3px 0}
   .job{padding:8px 12px;border-bottom:1px solid #f1f5f9;display:flex;flex-direction:column;gap:4px}.job select,.job input{width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:8px;padding:5px 6px;font:inherit}
-  .job label{display:flex;flex-direction:column;gap:2px;font-weight:600}.job small{color:#64748b}.srch{display:flex;gap:4px}.srch input{flex:1}
+  .job label{display:flex;flex-direction:column;gap:2px;font-weight:600}.job small.det{color:#64748b;font-size:11px}.srch{display:flex;gap:4px}.srch input{flex:1}
+  .jhead{font-size:11px}.jok{color:#047857;font-weight:600}.jwarn{color:#b45309;font-weight:600}
   .sum{display:flex;flex-wrap:wrap;gap:4px;padding:6px 12px}.sum span{border-radius:999px;padding:1px 8px;font-size:11px}
+  .tabs{display:flex;gap:4px;padding:0 12px 6px;border-bottom:1px solid #f1f5f9}.tab{flex:1;font-size:11px;padding:3px 6px;border-radius:6px;background:#f8fafc;border:1px solid #e2e8f0;color:#475569;margin:0}.tab.active{background:#4f46e5;color:#fff;border-color:#4f46e5}
   .g{background:#ecfdf5;color:#047857}.b{background:#eff6ff;color:#1d4ed8}.v{background:#f5f3ff;color:#6d28d9}.y{background:#fffbeb;color:#b45309}.r{background:#fef2f2;color:#b91c1c}
   .err{padding:0 12px;color:#b91c1c;min-height:0}.err.ok{color:#047857}.err:not(:empty){padding:6px 12px}
   .list{overflow:auto;padding:4px 8px 8px;flex:1}.none{color:#64748b;padding:8px}
   .row{border-left:4px solid #94a3b8;background:#f8fafc;border-radius:8px;padding:6px 8px;margin:6px 0}
   .row.filled{border-color:#10b981}.row.corrected{border-color:#3b82f6}.row.ai{border-color:#8b5cf6;background:#faf5ff}.row.check,.row.pending{border-color:#f59e0b;background:#fffbeb}.row.failed{border-color:#ef4444;background:#fef2f2}
   .lab{font-weight:600;cursor:pointer}.lab:hover{text-decoration:underline}.val{color:#334155;white-space:pre-wrap;word-break:break-word;max-height:120px;overflow:auto}.note{color:#64748b;font-size:11px;margin-top:2px}
-  details summary{cursor:pointer;color:#4f46e5;font-size:12px}details textarea{width:100%;box-sizing:border-box;min-height:90px;margin:4px 0;font:inherit;border:1px solid #cbd5e1;border-radius:6px;padding:4px}
-  button.ask{color:#4338ca;margin:5px 0 2px}button.ask:disabled{opacity:.6}
+  .cprow{display:flex;gap:4px;margin-top:5px}.cprow input{flex:1;border:1px solid #cbd5e1;border-radius:6px;padding:4px 6px;font:12px system-ui}
+  details summary{cursor:pointer;color:#4f46e5;font-size:12px;margin-top:3px}details textarea{width:100%;box-sizing:border-box;min-height:80px;margin:4px 0;font:inherit;border:1px solid #cbd5e1;border-radius:6px;padding:4px}
+  button.ask{color:#4338ca;margin:5px 0 2px;font-size:12px}button.ask:disabled{opacity:.6}
   button{font:inherit;border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:5px 8px;cursor:pointer;margin-right:4px}button.primary{background:#4f46e5;color:#fff;border-color:#4f46e5}
-  footer{display:flex;gap:4px;padding:8px 12px;border-top:1px solid #f1f5f9}footer button{flex:1;margin:0}.foot{margin:0;padding:0 12px 8px;color:#64748b;font-size:11px}`;
+  footer{display:flex;gap:5px;padding:8px 12px;border-top:1px solid #f1f5f9}footer button{flex:1;margin:0;font-size:12px;font-weight:600}
+  .util{display:flex;align-items:center;justify-content:space-between;padding:4px 12px 8px;color:#64748b;font-size:11px}
+  .linkbtn{border:0;background:transparent;padding:0;margin:0;color:#4f46e5;text-decoration:underline;font-size:11px;cursor:pointer}`;
 })();

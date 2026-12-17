@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "dot Apply Assistant",
-  "version": "1.4.1",
-  "description": "Opens a panel; fills the visible fields once when you press Start, then leaves the page alone. Never submits for you.",
+  "version": "2.0.0",
+  "description": "Detects the job, fills visible fields once on Start, adds Ask dot to every open/optional box, and leaves review and Submit to you.",
   "action": { "default_title": "dot Apply Assistant: fill this application", "default_icon": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" } },
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
   "background": { "service_worker": "background.js" },

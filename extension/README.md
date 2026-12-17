@@ -18,17 +18,19 @@ The extension rereads the saved profile at Start. Edit names, addresses, educati
 Company Records → **Settings → Your details → Application autofill profile** has education and employment history, separate current and permanent addresses, skills, industries and IT specializations. Press **Save details** after editing. The extension uses the verified entries rather than asking AI to guess facts. It fills each repeatable history record once, preserves existing values, and adds supported skills only when it can verify the site's selection. Unclear fields stay available for manual review.
 
 ## Use
-1. Open the application form (Easy Apply modal, Naukri chatbot, Workday page…).
-2. Click the dot icon or press **Alt+Shift+F**. This only opens the panel. **Nothing is filled yet.**
-3. Pick the job in the panel if it wasn't matched, then press **Start**. dot fills what is on screen **once** and then leaves the page alone: it doesn't watch it and doesn't follow you to the next page.
-4. The panel shows every field: green = filled from your profile, blue = corrected (the site pre-filled something wrong), purple = AI answer (read it), yellow = for you, red = couldn't fill.
-   Edit any value in the panel, or **Rewrite with AI**. Click a label to jump to the field.
-   If an AI answer stays blank, click **Ask dot** on that row or beside the focused field.
-5. **Your edits are yours.** Anything you type, choose or click is never overwritten, not by Start, not by **Fill new fields**, and not when the site redraws a field.
-6. On the next step or the next question, press **Fill new fields** in the panel. Only fields you haven't touched are filled.
-7. Submit yourself, then **Mark applied** (sets the stage and applied date in the dashboard).
-8. Press **✕** to close. dot stops completely and removes its outlines.
-**Capture for dot** sends only the form's structure (labels, field types, options; never your answers) so dot can add a test for a site that misbehaves.
+1. Open the application form (Easy Apply modal, Naukri chatbot, Workday, Zoho Recruit, Oracle Cloud, Greenhouse, Lever…).
+2. Click the dot icon or press **Alt+Shift+F**. This opens the panel and detects the job from the page (JSON-LD, ATS headings, company subdomain, or your recent Apply click in Company Records). **Nothing is filled yet.**
+3. Confirm the job in the panel (or pick one from the built-in Ready list), then press **Start**. dot fills visible profile fields, attaches the job's resume PDF, and drafts required open-ended questions **once**.
+4. Use the filter tabs (**For you**, **AI drafts**, **Filled**, **All**) to review only what needs your attention.
+   - Click any label to jump to that field on the page.
+   - Click **Ask dot** on any field (including optional fields) or press **Ask dot (N open)** to draft all remaining open questions in one click.
+   - If a field's label couldn't be read cleanly, dot leaves it blank (never guesses) and lets you type the question right in the panel and press **Ask dot**.
+5. **Your edits are yours.** Anything you type, choose or click is never overwritten — not by Start and not by **Scan new step**.
+6. On multi-step forms, click **Scan new step** on the next page. Only newly shown fields are filled, and previously answered questions reuse the session cache.
+7. Submit yourself, then press **Mark applied** (sets the stage and applied date in Company Records).
+8. Press **?** in the header anytime for a quick button guide, or **✕** to close and clear outlines.
+
+**Report broken form layout** saves only the form's blank field structure (labels, types, options — never your entered answers) so dot can debug and add a regression test for a misbehaving site.
 
 ## Files
 - `core.js`: form engine without chrome APIs (scan, classify, match options, set values for React/Angular/Vue, custom dropdowns, typeaheads, shadow DOM).

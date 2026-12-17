@@ -1,9 +1,22 @@
 <!doctype html><meta charset="utf-8"><title>dot Apply Assistant</title>
-<style>body{font:14px system-ui,sans-serif;max-width:560px;margin:32px auto;color:#0f172a}label{display:block;margin:14px 0 4px;font-weight:600}input{width:100%;box-sizing:border-box;padding:8px;border:1px solid #cbd5e1;border-radius:8px}button{margin-top:16px;padding:8px 14px;border-radius:8px;border:1px solid #4f46e5;background:#4f46e5;color:#fff;cursor:pointer}#s{margin-top:12px}.ok{color:#047857}.bad{color:#b91c1c}small{color:#64748b}</style>
+<style>body{font:14px system-ui,sans-serif;max-width:580px;margin:32px auto;color:#0f172a;line-height:1.5}label{display:block;margin:14px 0 4px;font-weight:600}input{width:100%;box-sizing:border-box;padding:8px;border:1px solid #cbd5e1;border-radius:8px}button{margin-top:16px;padding:8px 14px;border-radius:8px;border:1px solid #4f46e5;background:#4f46e5;color:#fff;cursor:pointer}#s{margin-top:12px}.ok{color:#047857}.bad{color:#b91c1c}small{color:#64748b}ul{padding-left:20px}li{margin:6px 0}</style>
 <h1>dot Apply Assistant</h1>
-<p>Connect the extension to your Company Records dashboard. Make a token in the dashboard: <b>Settings → Chrome extension → Create token</b>.</p>
+<p>Connect the extension to your Company Records dashboard. Make a token in the dashboard: <b>Settings → Chrome extension → Add a token</b>.</p>
 <label for="u">Dashboard URL</label><input id="u" placeholder="https://company-records-opal.vercel.app">
 <label for="t">Extension token</label><input id="t" type="password" placeholder="cr_…" autocomplete="off"><small>Stored only in this browser. The pages you fill never see it.</small>
 <button id="save">Save and test</button><div id="s"></div>
-<h3>How to use</h3><ol><li>Open a job application form.</li><li>Click the dot icon (or press Alt+Shift+F).</li><li>Check the panel: yellow = needs you, purple = AI answer to read, red = couldn’t fill.</li><li>Submit yourself, then press <b>Mark applied</b>.</li></ol>
+<h3>How to use</h3>
+<ol>
+  <li>Open a job application form and click the dot icon (or press <b>Alt+Shift+F</b>).</li>
+  <li>Confirm the matched job at the top (or pick one from your Ready list), then press <b>Start</b>.</li>
+  <li>Use the <b>For you</b> and <b>AI drafts</b> tabs to review only what needs attention. Press <b>Ask dot</b> on any optional or unanswered box.</li>
+  <li>On multi-step forms, click <b>Scan new step</b> on the next page. Submit yourself, then press <b>Mark applied</b>.</li>
+</ol>
+<h3>What each button does</h3>
+<ul>
+  <li><b>Start / Scan new step:</b> fills visible profile fields, attaches the job’s resume PDF, and drafts required questions once. Never overwrites your edits.</li>
+  <li><b>Ask dot (per field or open):</b> asks dot to write or rewrite a truthful answer for that question. If a box’s label was unclear, type the question in the panel and press Ask dot.</li>
+  <li><b>Mark applied:</b> updates the linked job to Applied in Company Records after you submit.</li>
+  <li><b>Report broken form layout:</b> saves only the form’s blank field structure (never your answers) so dot can fix autofill bugs on that site.</li>
+</ul>
 <script src="options.js"></script>
