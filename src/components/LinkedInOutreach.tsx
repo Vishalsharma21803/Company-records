@@ -1,10 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUpRight, ChevronDown, Search } from "lucide-react";
+import { AlertCircle, ArrowUpRight, CheckCircle2, ChevronDown, ExternalLink, Search } from "lucide-react";
 import type { LinkedInItem, LinkedInStep } from "@/lib/outreach";
+import { isAppliedStage } from "@/lib/stages";
 import { Button, copyText, cx, fmtDate, inputCls, useToast } from "./ui-extra";
 import { PriorityBadge, PrioritySelect, type PriorityFilter } from "./OutreachPriority";
+
+const STAGE: Record<string, string> = { ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening", interview: "Interview", offer: "Offer", blocked: "Couldn't apply", rejected: "Rejected", ghosted: "Ghosted" };
 
 const QUEUES = {
   new: "To connect", invited: "Requests sent", connected: "Connected · ready to message",
@@ -117,7 +120,28 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
                     {p.is_alumni && <span className="text-xs font-medium text-amber-700">LPU alumni</span>}
                   </p>
                   <p className="text-sm text-slate-600">{[p.title, p.company].filter(Boolean).join(" · ")}</p>
-                  <p className="text-xs text-slate-500">{[...new Set(item.jobs.map((job) => job.title))].join(" · ")}</p>
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600" data-testid="item-jobs">
+                    {item.jobs.map((job) => {
+                      const applied = isAppliedStage(job.stage);
+                      const stageLabel = STAGE[job.stage] ?? job.stage;
+                      return (
+                        <span key={job.id} className="inline-flex flex-wrap items-center gap-1.5">
+                          <span className="font-medium text-slate-700">{job.title}</span>
+                          <span data-testid="job-apply-status" data-applied={applied ? "true" : "false"}
+                            className={cx("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1",
+                              applied ? "bg-emerald-50 text-emerald-800 ring-emerald-200" : "bg-amber-50 text-amber-900 ring-amber-200")}>
+                            {applied ? <CheckCircle2 className="size-3" /> : <AlertCircle className="size-3" />}
+                            {applied ? `${stageLabel}${job.applied_at ? ` · ${fmtDate(job.applied_at)}` : ""}` : `Not applied yet · ${stageLabel}`}
+                          </span>
+                          {job.url && (
+                            <a href={job.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-indigo-700 hover:underline">
+                              {applied ? "Job" : "Apply first"}<ExternalLink className="size-3" />
+                            </a>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
                   {tab === "queued" && <p className="text-xs text-indigo-700">Suggested first contact: {item.heldBy}{item.heldUntil ? ` · follow-up due ${fmtDate(item.heldUntil)}` : ""}</p>}
                   {progress.step === "invited" && <p className="text-xs text-slate-500">Invitation sent {fmtDate(progress.changed_at)}</p>}
                   {progress.connected_at && <p className="text-xs text-emerald-700">Connected {fmtDate(progress.connected_at)}</p>}

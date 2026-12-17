@@ -31,26 +31,36 @@ const TARGET: Record<string,string> = { applied_ack: "applied", assessment: "scr
 type Follow = { id: string; companyId: string; title: string; externalId?: string };
 type Company = { id: string; name: string };
 
+/**
+ * Best-effort job/company linking for an incoming INBOX email.
+ * Never drops an email — dot's AI reads and classifies every INBOX message (17 Dec).
+ */
+export function matchJob(sender: string, subject: string, body: string, companies: Company[], jobs: Follow[], html = "") {
+  const kind = classify(subject, body);
+  const hay = " " + normCompany(subject + " " + body.slice(0, 4000)) + " ";
+  const domain = sender.split("@").at(-1)?.toLowerCase().replace(/[-.]/g, "") ?? "";
+  const candidates = companies.map((c) => {
+    const n = normCompany(c.name), key = n.replaceAll(" ", "");
+    return { id: c.id, weight: n.length < 3 ? 0 : key.length >= 4 && domain.includes(key) ? 100 + key.length : hay.includes(" " + n + " ") ? n.length : 0 };
+  }).filter((x) => x.weight).sort((a, b) => b.weight - a.weight);
+  const c = candidates[0] && candidates[0].weight !== candidates[1]?.weight ? candidates[0] : undefined;
+  const possible = jobs.filter((j) => j.companyId === c?.id);
+  const byId = jobs.filter((j) => j.externalId && /^\d{5,}$/.test(j.externalId) &&
+    new RegExp(`(?:jobs/view/(?:[a-z0-9-]*-)?|[?&](?:jobId|currentJobId)=)${j.externalId}(?!\\d)`, "i").test(subject + " " + body + " " + html));
+  const byTitle = possible.filter((j) => { const t = normCompany(j.title); return t.length >= 8 && hay.includes(" " + t + " "); });
+  const exact = byId.length === 1 ? byId[0] : byTitle.length === 1 ? byTitle[0] : undefined;
+  return { kind, jobId: (exact ?? (possible.length === 1 ? possible[0] : undefined))?.id ?? null, exact: Boolean(exact) };
+}
+
 export function identify(sender: string, subject: string, body: string, companies: Company[], jobs: Follow[], html = "") {
   // An automated sender or a neutral subject can still carry a real assessment or invitation.
   const explicitAction = /\b(interview|assessment|coding (test|challenge)|take[- ]home|hackerrank|hackerearth|codility|codesignal|testgorilla)\b/i.test(subject) ||
     /\b(complete|take|start) (your|the|this|an?) (online |coding )?(assessment|test|assignment|challenge)\b|\b(invited?|invitation) (you )?(to|for) (an? |the |your )?(\w+ )?interview\b/i.test(body.slice(0, 10000));
   if (!explicitAction && (ALERT_FROM.test(sender) || ALERT_SUBJECT.test(subject) || PROMO.test(subject))) return null;
-  const kind = classify(subject, body);
-  const hay = " "+normCompany(subject+" "+body.slice(0,4000))+" ";
-  const domain = sender.split("@").at(-1)?.toLowerCase().replace(/[-.]/g,"") ?? "";
-  const candidates = companies.map((c) => {
-    const n = normCompany(c.name), key=n.replaceAll(" ","");
-    return { id:c.id, weight:n.length < 3 ? 0 : key.length >= 4 && domain.includes(key) ? 100+key.length : hay.includes(" "+n+" ") ? n.length : 0 };
-  }).filter((x) => x.weight).sort((a,b) => b.weight-a.weight);
-  const c = candidates[0] && candidates[0].weight !== candidates[1]?.weight ? candidates[0] : undefined;
-  if (!explicitAction && (!JOB_SUBJECT.test(subject) || (kind === "other" && (!c || !sender || AUTO.test(sender))))) return null;
-  const possible = jobs.filter((j) => j.companyId === c?.id);
-  const byId = jobs.filter((j) => j.externalId && /^\d{5,}$/.test(j.externalId) &&
-    new RegExp(`(?:jobs/view/(?:[a-z0-9-]*-)?|[?&](?:jobId|currentJobId)=)${j.externalId}(?!\\d)`,"i").test(subject+" "+body+" "+html));
-  const byTitle = possible.filter((j) => { const t = normCompany(j.title); return t.length >= 8 && hay.includes(" "+t+" "); });
-  const exact = byId.length === 1 ? byId[0] : byTitle.length === 1 ? byTitle[0] : undefined;
-  return { kind, jobId: (exact ?? (possible.length === 1 ? possible[0] : undefined))?.id ?? null, exact: Boolean(exact) };
+  const m = matchJob(sender, subject, body, companies, jobs, html);
+  const hasCompany = Boolean(m.jobId);
+  if (!explicitAction && (!JOB_SUBJECT.test(subject) || (m.kind === "other" && (!hasCompany || !sender || AUTO.test(sender))))) return null;
+  return m;
 }
 
 export function mailStage(current: string, kind: string) {

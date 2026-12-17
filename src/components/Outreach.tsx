@@ -1,7 +1,8 @@
 "use client";
 import { useMemo, useState } from "react";
-import { Check, ChevronDown, ExternalLink, Mail, Search, Send, UserRound, UsersRound } from "lucide-react";
+import { AlertCircle, Check, CheckCircle2, ChevronDown, ExternalLink, Mail, Search, Send, UserRound, UsersRound } from "lucide-react";
 import type { LinkedInItem, QueueItem, QueueState } from "@/lib/outreach";
+import { isAppliedStage } from "@/lib/stages";
 import { Shell } from "./Shell";
 import { AddJobModal } from "./AddJobModal";
 import { SendEmailDialog, type SendTarget } from "./SendEmailDialog";
@@ -13,7 +14,7 @@ import { Button, cx, fmtDate, inputCls, useToast } from "./ui-extra";
 type Queue = { items: QueueItem[]; linkedin: LinkedInItem[]; mode: "live" | "capture"; live_switch: boolean; live_blocker: string | null; cap: number; sent_today: number; today: string; counts: Record<QueueState, number> };
 const TABS: [QueueState | "send", string][] = [["send", "To send"], ["followup", "Follow-up due"], ["waiting", "Waiting for reply"], ["done", "Replied / closed"]];
 const KIND: Record<string, string> = { recruiter: "Recruiter", hiring_manager: "Hiring manager", post_author: "Post author", referral: "Referral" };
-const STAGE: Record<string, string> = { ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening", interview: "Interview", blocked: "Couldn't apply" };
+const STAGE: Record<string, string> = { ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening", interview: "Interview", blocked: "Couldn't apply", rejected: "Rejected", ghosted: "Ghosted" };
 const OUTCOME: Record<string, string> = { replied: "Replied", referred: "Referred", no_reply: "No reply" };
 
 function followupBody(it: QueueItem, resumeLink: string) {
@@ -41,7 +42,10 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
   }
   const shown = useMemo(() => q.items.filter((i) => {
     const inTab = tab === "send" ? i.state === "to_send" : i.state === tab;
-    const st = stage === "all" || i.jobs.some((j) => j.stage === stage);
+    const st = stage === "all" ? true
+      : stage === "applied_any" ? i.jobs.some((j) => isAppliedStage(j.stage))
+      : stage === "not_applied" ? i.jobs.every((j) => !isAppliedStage(j.stage))
+      : i.jobs.some((j) => j.stage === stage);
     const s = search.trim().toLowerCase();
     const se = !s || `${i.primary.name} ${i.primary.company} ${i.primary.job_title}`.toLowerCase().includes(s);
     return inTab && st && se && (prio === "all" || i.priority === prio);
@@ -77,7 +81,10 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
           <label className="relative min-w-48 flex-1"><Search className="absolute left-2.5 top-2.5 size-4 text-slate-400" />
             <input aria-label="Search outreach" placeholder="Search person, company or job" className={cx(inputCls, "pl-8")} value={search} onChange={(e) => setSearch(e.target.value)} /></label>
           <select aria-label="Job stage" className={cx(inputCls, "w-auto")} value={stage} onChange={(e) => setStage(e.target.value)}>
-            <option value="all">All stages</option>{Object.entries(STAGE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            <option value="all">All stages</option>
+            <option value="applied_any">Applied only</option>
+            <option value="not_applied">Not applied yet</option>
+            {Object.entries(STAGE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
           <PrioritySelect value={prio} onChange={setPrio} />
         </div>
@@ -100,16 +107,39 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
                       {i.outcome && <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-800">{OUTCOME[i.outcome]}</span>}
                     </p>
                     <p className="text-xs text-slate-500">{p.title ? `${p.title} · ` : ""}<b className="text-slate-700">{p.company}</b></p>
-                    <p className="mt-0.5 text-xs text-slate-600" data-testid="item-jobs">{i.jobs.map((j, n) => <span key={j.id}>{n > 0 && " · "}{j.title} <span className="text-slate-400">({STAGE[j.stage] ?? j.stage})</span></span>)}</p>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-700" data-testid="item-jobs">
+                      {i.jobs.map((j) => {
+                        const applied = isAppliedStage(j.stage);
+                        const stageLabel = STAGE[j.stage] ?? j.stage;
+                        return (
+                          <span key={j.id} className="inline-flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium text-slate-800">{j.title}</span>
+                            <span data-testid="job-apply-status" data-applied={applied ? "true" : "false"}
+                              className={cx("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1",
+                                applied ? "bg-emerald-50 text-emerald-800 ring-emerald-200" : "bg-amber-50 text-amber-900 ring-amber-200")}>
+                              {applied ? <CheckCircle2 className="size-3" /> : <AlertCircle className="size-3" />}
+                              {applied ? `${stageLabel}${j.applied_at ? ` · ${fmtDate(j.applied_at)}` : ""}` : `Not applied yet · ${stageLabel}`}
+                            </span>
+                            {j.url && (
+                              <a href={j.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-indigo-700 hover:underline">
+                                {applied ? "Job" : "Apply first"}<ExternalLink className="size-3" />
+                              </a>
+                            )}
+                          </span>
+                        );
+                      })}
+                    </div>
                     {p.hook && <p className="mt-0.5 text-xs text-slate-500">Personalised on: {p.hook}</p>}
                     {i.state === "waiting" && p.followup_at && <p className="mt-1 text-xs text-slate-500">Sent {p.sent_at ? fmtDate(p.sent_at) : ""} · follow up {fmtDate(p.followup_at)}</p>}
                     {p.job_emailed_by && i.state === "to_send" && <p className="mt-1 text-xs text-slate-500" data-testid="job-emailed">Already emailed {p.job_emailed_by} about this job.</p>}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {canEmailFirst && <Button size="sm" variant="primary" data-testid="send-email" onClick={() => setSending({ referral_id: p.id, kind: "first", name: p.name, email: p.email!, email_status: p.email_status,
-                      subject: p.subject || `Application for ${p.job_title} – Vishal Sharma`, body: p.message || "", attachment: p.resume_filename, company: p.company, job_title: p.job_title })}><Mail className="size-3.5" />Send email</Button>}
+                      subject: p.subject || `Application for ${p.job_title} – Vishal Sharma`, body: p.message || "", attachment: p.resume_filename, company: p.company, job_title: p.job_title,
+                      job_stage: p.stage, applied_at: p.applied_at, job_url: p.job_url })}><Mail className="size-3.5" />Send email</Button>}
                     {canFollowup && <Button size="sm" variant="primary" data-testid="send-followup" onClick={() => setSending({ referral_id: p.id, kind: "followup", name: p.name, email: p.email!, email_status: p.email_status,
-                      subject: `Re: ${p.subject || `Application for ${p.job_title}`}`, body: followupBody(i, resumeLink), attachment: p.resume_filename, company: p.company, job_title: p.job_title })}><Mail className="size-3.5" />Send follow-up</Button>}
+                      subject: `Re: ${p.subject || `Application for ${p.job_title}`}`, body: followupBody(i, resumeLink), attachment: p.resume_filename, company: p.company, job_title: p.job_title,
+                      job_stage: p.stage, applied_at: p.applied_at, job_url: p.job_url })}><Mail className="size-3.5" />Send follow-up</Button>}
                     {i.state === "to_send" && <Button size="sm" data-testid="mark-sent" onClick={() => setStatus(i.ids, "sent", `Marked sent to ${p.name} · follow-up in 5 business days`)}><Check className="size-3.5" />Mark sent</Button>}
                     {(i.state === "waiting" || i.state === "followup") && <>
                       <Button size="sm" data-testid="mark-replied" onClick={() => setStatus(i.ids, "replied", `${p.name} replied`)}>Replied</Button>

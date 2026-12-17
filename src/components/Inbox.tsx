@@ -16,7 +16,7 @@ type Mail = { id:string; gmail_msgid:string|null; job_id:string|null; from_addr:
   received_at:string|null; kind:string; needs_review:boolean; category:Category; triage_state:string; summary:string|null; due_text:string|null;
   action_link:string|null; done_at:string|null; attachment_count:number; company:string|null; job_title:string|null };
 type Full = Mail & { to_addr:string|null; cc_addr:string|null; body_text:string|null; body_html:string|null; attachments:{ name:string; type?:string; size?:number|null }[] };
-type InboxData = { messages:Mail[]; actionCount:number; pending:number; lastSync:string|null; triageOnline:boolean; retryable:number; reviewing:boolean };
+type InboxData = { messages:Mail[]; actionCount:number; pending:number; lastSync:string|null; triageOnline:boolean; retryable:number; reviewing:boolean; cloudActive?:boolean; cloudFallbackReady?:boolean };
 export type InboxTab = "action"|"update"|"receipt"|"done"|"noise"|"all";
 
 const TABS: { key:InboxTab; label:string; hint:string; icon:typeof Mail }[] = [
@@ -88,7 +88,7 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
           refresh().catch(() => {});
           reload().catch(() => {});
           setError("");
-          setNotice(`Checked ${res.scanned} emails · ${res.inserted} new${res.filled ? ` · ${res.filled} full texts loaded` : ""}`);
+          setNotice(`Checked ${res.scanned} emails · ${res.inserted} new${res.filled ? ` · ${res.filled} full texts loaded` : ""}${res.cloudTriaged ? ` · ${res.cloudTriaged} read by cloud fallback` : ""}`);
         } else if (lastOutcome.manual) {
           setError(lastOutcome.error);
         }
@@ -99,18 +99,24 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
   }, [refresh, reload]);
   const hasPending = Boolean(data?.pending);
   const triageOnline = Boolean(data?.triageOnline);
-  // Keep polling even if an individual request fails.
+  const cloudFallbackReady = Boolean(data?.cloudFallbackReady);
+  // Keep polling even if an individual request fails; if dot is offline and cloud fallback is available, drain a batch automatically.
   useEffect(() => {
     if (!hasPending) return;
     let waiting = false;
     const timer = setInterval(async () => {
       if (waiting) return;
       waiting = true;
-      try { await refresh(); } catch { /* The next poll retries. */ }
+      try {
+        if (!triageOnline && cloudFallbackReady) {
+          await fetch("/api/emails/review", { method: "POST" }).catch(() => {});
+        }
+        await refresh();
+      } catch { /* The next poll retries. */ }
       finally { waiting = false; }
     }, 8000);
     return () => clearInterval(timer);
-  }, [hasPending, refresh]);
+  }, [hasPending, triageOnline, cloudFallbackReady, refresh]);
   // Opening an email from a link (?id=) shows the section it lives in.
   useEffect(() => {
     if (!data || !selected) return;
@@ -140,7 +146,11 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Couldn’t queue email reviews.");
       await refresh();
-      if (!result.queued) { setNotice("No emails waiting for review."); return; }
+      if (!result.queued && !result.processed) { setNotice("No emails waiting for review."); return; }
+      if (result.processed) {
+        setNotice(`Cloud fallback (Gemini) read ${result.processed} email${result.processed === 1 ? "" : "s"}${result.queued ? ` · ${result.queued} remaining` : ""}.`);
+        return;
+      }
       setNotice(`${result.queued} email${result.queued === 1 ? "" : "s"} queued for review${result.online ? "." : ". Review will resume when dot is online."}`);
     });
   }
@@ -159,10 +169,10 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Inbox</h1>
-          <p className="text-sm text-slate-500">Job emails from Gmail (read-only) · last check {data?.lastSync ? shortTime(data.lastSync) : "not recorded"}
-            {data?.pending ? <span className={cx("ml-2 inline-flex items-center gap-1", triageOnline ? "text-indigo-600" : "text-amber-700")} data-testid="inbox-pending">
-              {data.reviewing ? <Loader2 className="size-3 animate-spin" /> : <Clock className="size-3" />}
-              {data.pending} awaiting review{data.reviewing ? " · reviewing now" : triageOnline ? "" : " · dot is offline"}
+          <p className="text-sm text-slate-500">All Gmail inbox emails (read-only) · last check {data?.lastSync ? shortTime(data.lastSync) : "not recorded"}
+            {data?.pending ? <span className={cx("ml-2 inline-flex items-center gap-1", triageOnline || data?.cloudActive ? "text-indigo-600" : "text-amber-700")} data-testid="inbox-pending">
+              {data.reviewing || data.cloudActive ? <Loader2 className="size-3 animate-spin" /> : <Clock className="size-3" />}
+              {data.pending} awaiting review{data.reviewing ? " · reviewing now" : triageOnline ? "" : data.cloudActive ? " · cloud fallback (Gemini)" : " · dot is offline"}
             </span> : null}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -276,16 +286,16 @@ function Reader({ mail, triageOnline, gmailAccount, jobs, busy, onBack, onOpenJo
         <span className={cx("rounded px-2 py-0.5 text-xs font-medium", CAT[mail.category].tone)}>{CAT[mail.category].label}{mail.done_at ? " · done" : ""}</span>
       </div>
 
-      {(mail.summary || mail.due_text || mail.action_link) && mail.category!=="noise" && <div data-testid="reader-summary"
+      {(mail.summary || mail.due_text || mail.action_link) && <div data-testid="reader-summary"
         className={cx("mt-3 rounded-xl border p-3 text-sm", isAction && !mail.done_at ? "border-rose-200 bg-rose-50 dark:border-rose-500/30 dark:bg-rose-500/10" : "border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/50")}>
-        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{isAction ? "What they want from you" : "In short"} · read by dot</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{mail.category==="noise" ? "Why marked not job-related" : isAction ? "What they want from you" : "In short"} · read by dot</p>
         {mail.summary && <p className="mt-1 text-slate-800 dark:text-slate-200">{mail.summary}</p>}
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {mail.due_text && <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-500/15 dark:text-amber-300"><Clock className="size-3" />Due: {mail.due_text}</span>}
           {mail.action_link && <a href={mail.action_link} target="_blank" rel="noreferrer" data-testid="reader-action-link" className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-700"><ExternalLink className="size-3" />Open link</a>}
         </div>
       </div>}
-      {mail.triage_state==="pending" && <p className="mt-3 text-xs text-indigo-600">{triageOnline ? "Queued for dot to review." : "Dot is offline. This email is queued, and you can read it here now."}</p>}
+      {mail.triage_state==="pending" && <p className="mt-3 text-xs text-indigo-600">{triageOnline ? "Queued for dot to review." : "Dot is offline. Cloud fallback (Gemini) will review this email, and you can read it here now."}</p>}
       {mail.triage_state==="failed" && <p className="mt-3 text-xs text-amber-700">Dot couldn’t classify this email. Review it below or open it in Gmail.</p>}
 
       <div className="mt-4 flex items-start gap-3">
