@@ -486,3 +486,105 @@ test("v2.1: Google Forms ARIA radios/listbox, one-click auto-expand history rows
   await customInput.press("Enter");
   await expect(page.locator("#mystery2")).toHaveValue(/Test answer: Why Acme Tech/);
 });
+
+test("v2.3: Zoho portal Skill Set clicks document-level ul.skl-suggested-skill items and searchable dropdowns type into popup search input", async ({ page }) => {
+  await page.route("https://skills-drop.zohorecruit.in/jobs/Careers/98597000000317099/Test-Role", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html><head><title>Test Co - Node.JS Developer</title></head><body>
+      <form>
+        <div class="crc-form-row">
+          <label class="crm-from-label">Country</label>
+          <div class="select2-container">
+            <button type="button" role="combobox" id="country-combo" aria-haspopup="listbox">Select country</button>
+          </div>
+        </div>
+        <div class="crc-form-row">
+          <label class="crm-from-label">Skill Set</label>
+          <rec-skills-component cx-prop-label="Skill Set">
+            <skills-tag>
+              <ul class="skl-selected-skill">
+                <li><input type="text" id="addSkills" class="skillset-input" name="-add-skills" placeholder="Search and add skills"></li>
+              </ul>
+            </skills-tag>
+          </rec-skills-component>
+        </div>
+      </form>
+      <div id="country-portal" class="select2-results__options" style="display:none">
+        <input type="text" class="select2-search__field" id="country-search">
+        <ul id="country-list"></ul>
+      </div>
+      <div id="skill-portal" style="display:none"><ul class="skl-suggested-skill"></ul></div>
+      <script>
+        const countries = ["Australia","Brazil","Canada","France","Germany","India","Japan","United Kingdom","United States"];
+        const cBtn = document.getElementById("country-combo");
+        const cPortal = document.getElementById("country-portal");
+        const cSearch = document.getElementById("country-search");
+        const cList = document.getElementById("country-list");
+        function renderCountries(q) {
+          cList.innerHTML = "";
+          const shown = q ? countries.filter(x => x.toLowerCase().includes(q.toLowerCase())) : countries.slice(0, 3);
+          for (const c of shown) {
+            const li = document.createElement("li");
+            li.className = "select2-results__option";
+            li.textContent = c;
+            li.onclick = () => { cBtn.textContent = c; cPortal.style.display = "none"; };
+            cList.appendChild(li);
+          }
+        }
+        cBtn.onclick = () => { cPortal.style.display = "block"; renderCountries(""); };
+        cSearch.addEventListener("input", () => renderCountries(cSearch.value));
+
+        const masterSkills = ["React","TypeScript","JavaScript","Node.js","PostgreSQL","MongoDB"];
+        const sInp = document.getElementById("addSkills");
+        const sPortal = document.getElementById("skill-portal");
+        const sUl = sPortal.querySelector("ul");
+        const selectedUl = document.querySelector("ul.skl-selected-skill");
+        sInp.addEventListener("input", () => {
+          const q = sInp.value.trim().toLowerCase();
+          sUl.innerHTML = "";
+          if (!q) { sPortal.style.display = "none"; return; }
+          const hits = masterSkills.filter(x => x.toLowerCase().includes(q));
+          if (!hits.length) { sPortal.style.display = "none"; return; }
+          sPortal.style.display = "block";
+          for (const h of hits) {
+            const li = document.createElement("li");
+            li.setAttribute("role", "button");
+            li.textContent = h;
+            li.onclick = () => {
+              const chip = document.createElement("li");
+              chip.className = "skl-selected-skill-li skl-master";
+              chip.innerHTML = "<span>" + h + "</span>";
+              selectedUl.insertBefore(chip, selectedUl.lastElementChild);
+              sInp.value = "";
+              sPortal.style.display = "none";
+            };
+            sUl.appendChild(li);
+          }
+        });
+      </script></body></html>`,
+    }),
+  );
+  await page.goto("https://skills-drop.zohorecruit.in/jobs/Careers/98597000000317099/Test-Role");
+  await page.addScriptTag({ path: path.join(__dirname, "../core.js") });
+
+  const out = await page.evaluate(async () => {
+    const core = (globalThis as any).DotCore;
+    const fields = core.scan();
+    const prof = {
+      country: "India",
+      current_address: { city: "Mohali", state: "Punjab", country: "India" },
+      skills: ["React", "TypeScript", "JavaScript", "Node.js", "PostgreSQL", "MongoDB"],
+    };
+    const items = core.plan(fields, prof, {});
+    for (const it of items) {
+      if (it.status === "fill") await core.apply(it);
+    }
+    return {
+      country: document.getElementById("country-combo")?.textContent?.trim(),
+      chips: [...document.querySelectorAll("ul.skl-selected-skill li.skl-selected-skill-li span")].map((s) => s.textContent?.trim()),
+    };
+  });
+  expect(out.country).toBe("India");
+  expect(out.chips).toEqual(["React", "TypeScript", "JavaScript", "Node.js", "PostgreSQL", "MongoDB"]);
+});
