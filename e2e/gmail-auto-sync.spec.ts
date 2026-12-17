@@ -96,3 +96,83 @@ test("Inbox distinguishes a stalled worker from queued mail and recovers after a
     await db.end();
   }
 });
+
+test("Full-AI Inbox never drops WEINTERN/5D VDC/Cisco/Promotions and cloud fallback triages when dot is offline", async () => {
+  test.skip(Boolean(process.env.BASE_URL), "Uses isolated test schema directly");
+  const schema = process.env.E2E_DB_SCHEMA || "test";
+  if (!/^test[a-z0-9_]*$/.test(schema)) throw new Error("Explicit test schema required");
+  process.env.DB_SCHEMA = schema;
+
+  const { matchJob } = await import("../src/lib/gmail-rules");
+  const { runCloudEmailTriage } = await import("../src/lib/email-triage");
+
+  // 1. matchJob enriches without ever dropping any INBOX email (WEINTERN, 5D VDC, Cisco jobalerts, Promotions).
+  const companies = [
+    { id: "w1", name: "WEINTERN PRIVATE LIMITED" },
+    { id: "d1", name: "5D VDC Services" },
+    { id: "c1", name: "Cisco" },
+  ];
+  const jobs = [
+    { id: "jw", companyId: "w1", title: "Full Stack Developer" },
+    { id: "jd", companyId: "d1", title: "Jr. Frontend Engineer" },
+    { id: "jc", companyId: "c1", title: "Software Engineer" },
+  ];
+  expect(matchJob("hr@weintern.online", "You’ve Been Selected as a Full Stack Web Developer Intern | Confirm Your Selection", "", companies, jobs)).toMatchObject({ jobId: "jw" });
+  expect(matchJob("hr@5dvdc.com", "Welcome to 5D VDC SERVICES LLP", "", companies, jobs)).toMatchObject({ jobId: "jd" });
+  expect(matchJob("hiring@jobalerts.cisco.com", "Your Cisco Journey Begins Here – Next Steps for YourApplication", "", companies, jobs)).toMatchObject({ jobId: "jc" });
+  expect(matchJob("promo@store.example", "50% off sale newsletter", "promo text", companies, jobs)).toMatchObject({ jobId: null });
+
+  // 2. Cloud fallback triages pending emails when dot's heartbeat is offline, strips noise HTML, and links via AI company_name.
+  const db = postgres(process.env.DATABASE_URL!, { max: 1, prepare: false, connection: { search_path: `${schema},pg_catalog` } });
+  let tmpJobId: string | null = null;
+  let tmpCompanyId: string | null = null;
+  try {
+    await db`delete from meta where key in ('email_triage_heartbeat', 'email_triage_cloud_at')`;
+    const [co] = await db`insert into companies(name, name_norm) values ('WeIntern Cloud Test Pvt Ltd', 'weintern cloud test') returning id`;
+    tmpCompanyId = String(co.id);
+    const [jb] = await db`insert into jobs(company_id, title, stage, url) values (${co.id}, 'Full Stack Intern Test', 'applied', 'https://jobs.example/weintern-cloud-test') returning id`;
+    tmpJobId = String(jb.id);
+    const [sel] = await db`insert into emails(gmail_msgid,from_addr,subject,snippet,body_text,body_html,received_at,kind,needs_review,category,triage_state)
+      values ('test-cloud-weintern','hr@weintern.online','Confirm Your Selection','You have been selected','You have been selected at WeIntern Cloud Test. Confirm selection.','<p>Confirm selection</p>',now(),'other',true,'action','pending') returning id`;
+    const [noise] = await db`insert into emails(gmail_msgid,from_addr,subject,snippet,body_text,body_html,received_at,kind,needs_review,category,triage_state)
+      values ('test-cloud-noise','promo@shop.example','50% off','Huge sale',${"x".repeat(3000)},'<html>big promo html</html>',now(),'other',true,'action','pending') returning id`;
+
+    const res = await runCloudEmailTriage({
+      limit: 5,
+      judgeFn: async (e) => {
+        if (e.from_addr === "hr@weintern.online") {
+          return { category: "action", kind: "offer", company_name: "WeIntern Cloud Test", summary: "Selection confirmation requested.", due: null, link: null };
+        }
+        return { category: "noise", kind: "other", company_name: null, summary: "Promotional sale email.", due: null, link: null };
+      },
+    });
+    expect(res.ran).toBe(true);
+    expect(res.processed).toBeGreaterThanOrEqual(2);
+
+    const [selAfter] = await db`select category, triage_state, summary, job_id, body_html from emails where id=${sel.id}`;
+    expect(selAfter.category).toBe("action");
+    expect(selAfter.triage_state).toBe("ai");
+    expect(String(selAfter.job_id)).toBe(tmpJobId);
+    expect(selAfter.body_html).toBe("<p>Confirm selection</p>");
+
+    const [noiseAfter] = await db`select category, triage_state, summary, body_html, length(body_text)::int as tlen, needs_review from emails where id=${noise.id}`;
+    expect(noiseAfter.category).toBe("noise");
+    expect(noiseAfter.triage_state).toBe("ai");
+    expect(noiseAfter.body_html).toBeNull();
+    expect(noiseAfter.tlen).toBe(2000);
+    expect(noiseAfter.needs_review).toBe(false);
+
+    // 3. When dot's heartbeat IS fresh, cloud fallback defers to dot.
+    await db`insert into meta(key, value) values ('email_triage_heartbeat', 'idle') on conflict (key) do update set value='idle', updated_at=now()`;
+    const skipped = await runCloudEmailTriage({ limit: 5, judgeFn: async () => { throw new Error("must not run while dot online"); } });
+    expect(skipped.ran).toBe(false);
+    expect(skipped.engine).toBe("dot");
+  } finally {
+    await db`delete from emails where gmail_msgid in ('test-cloud-weintern','test-cloud-noise')`;
+    if (tmpJobId) await db`delete from events where job_id=${tmpJobId}`;
+    if (tmpJobId) await db`delete from jobs where id=${tmpJobId}`;
+    if (tmpCompanyId) await db`delete from companies where id=${tmpCompanyId}`;
+    await db`delete from meta where key in ('email_triage_heartbeat', 'email_triage_cloud_at')`;
+    await db.end();
+  }
+});

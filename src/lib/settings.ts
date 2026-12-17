@@ -61,7 +61,7 @@ export const EMPTY_PROFILE: Profile = {
 export type AIChoice = { provider: Provider; model: string; reasoning: Reasoning };
 export const DEFAULT_AI = { provider: "dot-claude", model: "sonnet", reasoning: "low" } satisfies AIChoice;
 /** Gemini models tried in order when the chosen AI fails or Gemini is overloaded. */
-export const GEMINI_FALLBACKS = ["gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3-flash-preview"];
+export const GEMINI_FALLBACKS = ["gemini-flash-lite-latest", "gemini-3-flash-preview", "gemini-3.5-flash"];
 
 // One query for all settings. Parallel queries through the Supabase pooler can stall (pipelining), so callers read once.
 export async function allSettings(): Promise<Record<string, unknown>> {

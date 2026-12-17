@@ -1,12 +1,19 @@
 "use client";
 import { useState } from "react";
-import { AlertTriangle, Loader2, Paperclip, Send } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, ExternalLink, Loader2, Paperclip, Send } from "lucide-react";
+import { isAppliedStage } from "@/lib/stages";
 import { Modal } from "./Modal";
-import { Button, cx, inputCls, useToast } from "./ui-extra";
+import { Button, cx, fmtDate, inputCls, useToast } from "./ui-extra";
+
+const STAGE_LABEL: Record<string, string> = {
+  ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening",
+  interview: "Interview", offer: "Offer", blocked: "Couldn't apply", saved: "Saved", verify: "To verify",
+};
 
 export type SendTarget = {
   referral_id: string; kind: "first" | "followup"; name: string; email: string; email_status: string | null;
   subject: string; body: string; attachment: string | null; company: string; job_title: string;
+  job_stage?: string | null; applied_at?: string | null; job_url?: string | null;
 };
 
 /** The "Are you sure?" step: nothing is sent until "Send now" is pressed here. The server enforces the same rules again. */
@@ -18,11 +25,14 @@ export function SendEmailDialog({ target, mode: initialMode, sentToday, cap, onC
   const [subject, setSubject] = useState(target.subject);
   const [body, setBody] = useState(target.body);
   const [risky, setRisky] = useState(false);
+  const [sendBeforeApply, setSendBeforeApply] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const needsRisky = !["verified", "published"].includes(String(target.email_status));
+  const applied = target.job_stage ? isAppliedStage(target.job_stage) : true;
+  const stageLabel = target.job_stage ? (STAGE_LABEL[target.job_stage] ?? target.job_stage) : "";
   const capped = sentToday >= cap;
-  const canSend = !busy && !capped && !!target.attachment && subject.trim() && body.trim() && (!needsRisky || risky);
+  const canSend = !busy && !capped && !!target.attachment && subject.trim() && body.trim() && (!needsRisky || risky) && (applied || sendBeforeApply);
   async function send() {
     if (!canSend) return;
     setBusy(true); setErr("");
@@ -43,7 +53,31 @@ export function SendEmailDialog({ target, mode: initialMode, sentToday, cap, onC
             ? <span>This sends a <b>real email from your Gmail</b> to {target.name}. It can&apos;t be undone. Read it before you press Send now.</span>
             : <span><b>Test mode:</b> No email is delivered. Test databases record the attempt.</span>}
         </div>
-        <p className="text-sm"><span className="font-semibold">To:</span> {target.name} &lt;{target.email}&gt; <span className="text-xs text-slate-500">· {target.job_title} at {target.company}</span></p>
+        <p className="text-sm"><span className="font-semibold">To:</span> {target.name} &lt;{target.email}&gt;</p>
+        <div className={cx("rounded-lg px-3 py-2 text-xs ring-1", applied ? "bg-emerald-50/70 text-emerald-950 ring-emerald-200" : "bg-amber-50 text-amber-950 ring-amber-200")} data-testid="send-job-status" data-applied={applied ? "true" : "false"}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-slate-900">Job: {target.job_title} · {target.company}</span>
+            <span className={cx("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold", applied ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900")}>
+              {applied ? <CheckCircle2 className="size-3" /> : <AlertCircle className="size-3" />}
+              {applied ? `${stageLabel || "Applied"}${target.applied_at ? ` · ${fmtDate(target.applied_at)}` : ""}` : `Not applied yet · ${stageLabel}`}
+            </span>
+          </div>
+          {!applied && (
+            <p className="mt-1.5 text-amber-900" data-testid="not-applied-warning">
+              You haven&apos;t applied for this job yet. Apply first before emailing, or confirm below if you want to reach out beforehand.
+              {target.job_url && <> <a href={target.job_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-semibold text-indigo-700 underline">Open job listing<ExternalLink className="size-3" /></a></>}
+            </p>
+          )}
+          {applied && target.job_url && (
+            <a href={target.job_url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-0.5 text-indigo-700 hover:underline">Open job listing<ExternalLink className="size-3" /></a>
+          )}
+        </div>
+        {!applied && (
+          <label className="flex items-start gap-2 rounded-lg bg-amber-50/70 px-3 py-2 text-sm text-amber-950 ring-1 ring-amber-200">
+            <input type="checkbox" data-testid="confirm-not-applied" checked={sendBeforeApply} onChange={(e) => setSendBeforeApply(e.target.checked)} className="mt-0.5" />
+            <span>I know I haven&apos;t applied for <b>{target.job_title}</b> yet. Send this email anyway.</span>
+          </label>
+        )}
         <label className="block text-xs font-semibold text-slate-600">Subject
           <input aria-label="Subject" className={cx(inputCls, "mt-1 font-normal")} value={subject} onChange={(e) => setSubject(e.target.value)} />
         </label>

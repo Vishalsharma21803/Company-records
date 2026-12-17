@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 import { schemaName, sql } from "@/lib/db";
+import { runCloudEmailTriage } from "@/lib/email-triage";
+export const runtime = "nodejs";
+export const maxDuration = 60;
 
 export async function POST() {
   try {
@@ -16,7 +19,18 @@ export async function POST() {
         exists(select 1 from ${sql(schemaName)}.meta where key='email_triage_heartbeat'
           and updated_at > now() - interval '70 seconds') as online
     `;
-    return NextResponse.json({ queued: result.pending + result.retried, retried: result.retried, online: result.online });
+    let processed = 0;
+    let remaining = result.pending + result.retried;
+    let engine: "dot" | "cloud-gemini" | "none" = result.online ? "dot" : "none";
+    if (!result.online && remaining > 0) {
+      const fb = await runCloudEmailTriage({ limit: 8 }).catch(() => null);
+      if (fb) {
+        engine = fb.engine;
+        processed = fb.processed;
+        remaining = fb.remaining;
+      }
+    }
+    return NextResponse.json({ queued: remaining, retried: result.retried, online: result.online, engine, processed });
   } catch {
     return NextResponse.json({ error: "Couldn’t queue email reviews. Try again." }, { status: 503 });
   }

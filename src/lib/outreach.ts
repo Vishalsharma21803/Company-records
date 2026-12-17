@@ -51,15 +51,16 @@ export type QueueRow = {
 };
 export type QueueState = "to_send" | "queued" | "followup" | "waiting" | "done";
 export type QueueItem = {
-  key: string; state: QueueState; kind: string; ids: string[]; primary: QueueRow; jobs: { id: string; title: string; stage: string; url: string | null }[];
+  key: string; state: QueueState; kind: string; ids: string[]; primary: QueueRow; jobs: { id: string; title: string; stage: string; applied_at: string | null; url: string | null }[];
   heldBy?: string; heldUntil?: string | null; outcome?: string; priority: Priority;
 };
+import { isAppliedStage } from "./stages";
+export { isAppliedStage };
 export type Priority = "high" | "normal";
-const APPLIED_STAGES = new Set(["applied", "screening", "interview"]);
 const SAME_STACK = /\b(react|node\.?js|typescript|mern|express|postgres(?:ql)?|mongodb)\b/i;
 /** High: an LPU alumnus, someone at a company Vishal has already applied to, or someone working on his stack (15 Dec). Everyone else is Normal, never removed. Pure. */
 export function contactPriority(rows: Pick<QueueRow, "is_alumni" | "stage" | "hook">[]): Priority {
-  return rows.some((r) => r.is_alumni || APPLIED_STAGES.has(r.stage) || (!!r.hook && /works with/i.test(r.hook) && SAME_STACK.test(r.hook))) ? "high" : "normal";
+  return rows.some((r) => r.is_alumni || isAppliedStage(r.stage) || (!!r.hook && /works with/i.test(r.hook) && SAME_STACK.test(r.hook))) ? "high" : "normal";
 }
 /** Referral contacts get an email only to a confirmed address (verified or published by the company); risky addresses stay LinkedIn-only. */
 export const emailableReferral = (r: Pick<QueueRow, "kind" | "email" | "email_status">) => r.kind === "referral" && !!r.email && ["verified", "published"].includes(String(r.email_status));
@@ -98,7 +99,7 @@ export function buildQueue(rows: QueueRow[], today = istToday(), inProgress = ne
     else if (top.status === "sent") state = top.followup_at && top.followup_at <= today && !top.followup_email_at ? "followup" : "waiting";
     else state = "to_send";
     items.push({ key, state, outcome, kind: primary.kind, ids: rs.map((r) => r.id), primary, priority: contactPriority(rs),
-      jobs: rs.map((r) => ({ id: r.job_id, title: r.job_title, stage: r.stage, url: r.job_url })) });
+      jobs: rs.map((r) => ({ id: r.job_id, title: r.job_title, stage: r.stage, applied_at: r.applied_at, url: r.job_url })) });
   }
   // One referral per company at a time: wait while one is out (sent, follow-up date not reached); otherwise release the best next one.
   const byCompany = new Map<string, QueueItem[]>();

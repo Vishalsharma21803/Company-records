@@ -1,17 +1,19 @@
-// Reads job emails the Gmail sync couldn't settle by rules and decides what needs Vishal's attention.
-// Runs on dot's computer: Antigravity (free), Gemini as backup. Never replies to or changes anything in Gmail.
+// Reads ALL incoming Gmail inbox emails and classifies what needs Vishal's attention.
+// Runs on dot's computer: Antigravity (free), Gemini Flash as backup. Never replies to or changes anything in Gmail.
+// Uses FOR UPDATE SKIP LOCKED atomic claims so dot and Vercel's cloud fallback never double-process an email.
 // Usage: TRIAGE_SCHEMA=public|test… DATABASE_URL=… node worker/email_triage.mjs [--once]
 import { setTimeout as wait } from "node:timers/promises";
 import postgres from "postgres";
 import { runAntigravity } from "./agy.mjs";
-import { SYSTEM, buildTask, extractLinks, parseVerdict, nextStage, stageKind } from "./email_triage_lib.mjs";
+import { SYSTEM, buildTask, extractLinks, parseVerdict, nextStage, stageKind, normCompany, storageForCategory } from "./email_triage_lib.mjs";
 
 const MAX_TRIES = 3;
+const MAX_RETRY_ROUNDS = 3;
 
 async function gemini(task) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("No Gemini key");
-  for (const model of ["gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3-flash-preview"]) {
+  for (const model of ["gemini-flash-lite-latest", "gemini-3-flash-preview", "gemini-3.5-flash"]) {
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key }, signal: AbortSignal.timeout(15_000),
       body: JSON.stringify({ systemInstruction: { parts: [{ text: SYSTEM }] }, contents: [{ role: "user", parts: [{ text: task }] }],
@@ -35,6 +37,19 @@ export async function judge(email, engines = { agy: runAntigravity, gemini }) {
   }
 }
 
+async function resolveCompanyJobId(db, companyName) {
+  const want = normCompany(companyName);
+  if (want.length < 3) return null;
+  const companies = await db`select id, name from companies`;
+  const matched = companies.filter((c) => {
+    const cn = normCompany(c.name);
+    return cn === want || (want.length >= 4 && (cn.includes(want) || want.includes(cn)));
+  });
+  if (matched.length !== 1) return null;
+  const jobs = await db`select id from jobs where company_id=${matched[0].id} and not archived`;
+  return jobs.length === 1 ? jobs[0].id : null;
+}
+
 async function main() {
   const schema = process.env.TRIAGE_SCHEMA;
   if (!schema || !/^(public|test[a-z0-9_]*)$/.test(schema)) throw new Error("Set TRIAGE_SCHEMA explicitly");
@@ -45,15 +60,16 @@ async function main() {
   const db = postgres(url.href, { max: 1, prepare: false, connect_timeout: 10, idle_timeout: 12,
     connection: { search_path: `${schema},pg_catalog`, application_name: "company-records-email-triage" } });
   const tries = new Map();
+  const retryRounds = new Map();
   let active = false;
-  let stopping = false, lastError = 0, lastHeartbeat = Date.now();
+  let stopping = false, lastError = 0, lastHeartbeat = Date.now(), lastRequeueCheck = 0;
   function reportDatabaseError(error) {
     if (Date.now() - lastError < 30_000) return;
     const code = typeof error?.code === "string" && /^[A-Z0-9_]+$/.test(error.code) ? ` (${error.code})` : "";
     console.error(`email triage: database unavailable${code}; retrying`);
     lastError = Date.now();
   }
-  const heartbeat = () => db`insert into meta(key,value) values ('email_triage_heartbeat', ${active ? 'reviewing' : 'idle'})
+  const heartbeat = () => db`insert into meta(key,value) values ('email_triage_heartbeat', ${active ? "reviewing" : "idle"})
     on conflict (key) do update set value=excluded.value, updated_at=now()`.then(() => { lastHeartbeat = Date.now(); }).catch(reportDatabaseError);
   for (const s of ["SIGTERM", "SIGINT"]) process.on(s, () => { stopping = true; });
   const once = process.argv.includes("--once");
@@ -71,10 +87,42 @@ async function main() {
   }, 20_000);
   while (!stopping) {
     try {
-      const [e] = await db`select e.*, c.name as company, j.title as job_title from emails e
-        left join jobs j on j.id=e.job_id left join companies c on c.id=j.company_id
-        where e.triage_state='pending' and e.body_text is not null and (j.id is null or not j.archived)
-        order by e.created_at, e.id limit 1`;
+      // Periodically retry transient 'failed' rows (>10 min, up to MAX_RETRY_ROUNDS).
+      if (Date.now() - lastRequeueCheck > 60_000) {
+        lastRequeueCheck = Date.now();
+        const staleFailed = await db`select id from emails where triage_state='failed' and nullif(btrim(body_text),'') is not null and triaged_at < now() - interval '10 minutes' limit 5`;
+        for (const f of staleFailed) {
+          const r = retryRounds.get(f.id) ?? 0;
+          if (r < MAX_RETRY_ROUNDS) {
+            retryRounds.set(f.id, r + 1);
+            await db`update emails set triage_state='pending', triaged_at=null where id=${f.id} and triage_state='failed'`;
+          }
+        }
+      }
+
+      // Atomically lease the newest pending email using triaged_at as a 2-minute lease so cloud fallback never collides.
+      const [e] = await db.begin(async (tx) => {
+        const [picked] = await tx`
+          with next_one as (
+            select e.id from emails e
+            left join jobs j on j.id=e.job_id
+            where e.triage_state='pending' and e.body_text is not null
+              and (e.triaged_at is null or e.triaged_at < now() - interval '2 minutes')
+              and (j.id is null or not j.archived)
+            order by e.received_at desc nulls last, e.created_at desc, e.id
+            limit 1
+            for update of e skip locked
+          )
+          update emails e set triaged_at=now()
+          from next_one where e.id=next_one.id
+          returning e.*`;
+        if (!picked) return [];
+        const [meta] = picked.job_id
+          ? await tx`select c.name as company, j.title as job_title from jobs j join companies c on c.id=j.company_id where j.id=${picked.job_id}`
+          : [];
+        return [{ ...picked, company: meta?.company ?? null, job_title: meta?.job_title ?? null }];
+      });
+
       if (!e) { if (once) break; await wait(5_000); continue; }
       active = true;
       await heartbeat();
@@ -86,16 +134,28 @@ async function main() {
           await db`update emails set triage_state='failed', triaged_at=now() where id=${e.id} and triage_state='pending'`;
           tries.delete(e.id);
           console.warn(`email triage: message ${e.id.slice(0, 8)} needs manual review after ${n} attempts`);
+        } else {
+          await db`update emails set triaged_at=null where id=${e.id} and triage_state='pending'`;
         }
         await wait(3_000); continue;
       } finally {
         active = false;
         await heartbeat();
       }
+
+      let linkedJobId = e.job_id;
+      if (!linkedJobId && v.company_name && v.category !== "noise") {
+        linkedJobId = await resolveCompanyJobId(db, v.company_name).catch(() => null);
+      }
+      const trimmed = storageForCategory(v.category, e.body_text, e.body_html);
+
       await db.begin(async (tx) => {
-        const [row] = await tx`update emails set category=${v.category}, summary=${v.summary || null}, due_text=${v.due}, action_link=${v.link},
+        const [row] = await tx`update emails set
+            job_id=coalesce(job_id, ${linkedJobId}),
+            category=${v.category}, summary=${v.summary || null}, due_text=${v.due}, action_link=${v.link},
             kind=case when ${stageKind(v.kind)} <> 'other' then ${stageKind(v.kind)} else kind end,
             needs_review=case when ${v.category} in ('receipt','noise') then false else needs_review end,
+            body_text=${trimmed.bodyText}, body_html=${trimmed.bodyHtml},
             triage_state='ai', triaged_at=now()
           where id=${e.id} and triage_state='pending' returning id, job_id, received_at`;
         if (!row?.job_id || !["action", "update"].includes(v.category) || !["interview", "assessment", "take_home", "offer", "rejection"].includes(v.kind)) return;
@@ -109,6 +169,7 @@ async function main() {
         await tx`insert into events(job_id,actor,type,detail) values(${row.job_id},'gmail','stage',${tx.json({ from: job.stage, to: next, by: "dot email triage", summary: v.summary })})`;
       });
       tries.delete(e.id);
+      retryRounds.delete(e.id);
       console.log(`triaged ${e.id.slice(0, 8)} -> ${v.category}/${v.kind} (${v.by})`);
     } catch (error) {
       reportDatabaseError(error);

@@ -296,3 +296,45 @@ test("P10 email-first: priority tag and filter, referral emails only to confirme
     await sql.end();
   }
 });
+
+test("P11 Outreach clearly shows job title and Applied vs Not-applied status, and warns before emailing unapplied jobs", async ({ page }) => {
+  await login(page);
+  await page.goto("/outreach");
+
+  // 1. Applied job (Asha Catchall -> Vaiticka React Developer, still in To send) shows green Applied pill.
+  const asha = item(page, "Asha Catchall");
+  await expect(asha.getByTestId("item-jobs")).toContainText("React Developer");
+  await expect(asha.getByTestId("job-apply-status")).toHaveAttribute("data-applied", "true");
+  await expect(asha.getByTestId("job-apply-status")).toContainText("Applied");
+
+  // 2. Not-yet-applied job (Riya Recruiter -> Postman Software Engineer, stage Tailoring) shows amber Not applied yet pill.
+  const riya = item(page, "Riya Recruiter");
+  await expect(riya.getByTestId("item-jobs")).toContainText("Software Engineer");
+  await expect(riya.getByTestId("job-apply-status")).toHaveAttribute("data-applied", "false");
+  await expect(riya.getByTestId("job-apply-status")).toContainText("Not applied yet · Tailoring");
+
+  // 3. Stage filter separates Applied only vs Not applied yet.
+  await page.getByLabel("Job stage").selectOption("not_applied");
+  await expect(riya).toBeVisible();
+  await expect(asha).toHaveCount(0);
+  await page.getByLabel("Job stage").selectOption("applied_any");
+  await expect(asha).toBeVisible();
+  await expect(riya).toHaveCount(0);
+  await page.getByLabel("Job stage").selectOption("all");
+
+  // 4. SendEmailDialog on an unapplied job shows the job, amber warning, and keeps Send now disabled until confirmed.
+  await riya.getByTestId("send-email").click();
+  const dlg = page.getByTestId("send-dialog");
+  await expect(dlg.getByTestId("send-job-status")).toHaveAttribute("data-applied", "false");
+  await expect(dlg.getByTestId("send-job-status")).toContainText("Software Engineer");
+  await expect(dlg.getByTestId("not-applied-warning")).toBeVisible();
+  await expect(dlg.getByTestId("send-now")).toBeDisabled();
+  await dlg.getByTestId("confirm-not-applied").check();
+  await expect(dlg.getByTestId("send-now")).toBeEnabled();
+  await dlg.getByRole("button", { name: "Cancel" }).click();
+
+  // 5. LinkedIn tab also shows Applied vs Not applied yet badges clearly.
+  await page.getByRole("button", { name: "LinkedIn", exact: true }).click();
+  await expect(linkedIn(page, "Ben Verified").getByTestId("job-apply-status")).toHaveAttribute("data-applied", "true");
+  await expect(linkedIn(page, "Riya Recruiter").getByTestId("job-apply-status")).toHaveAttribute("data-applied", "false");
+});

@@ -66,6 +66,11 @@ export function normalizeUrl(raw: string): string {
   return s;
 }
 
+export const APPLIED_STAGES = new Set(["applied", "screening", "interview", "offer"]);
+export function isAppliedStage(stage: string | null | undefined): boolean {
+  return Boolean(stage && APPLIED_STAGES.has(stage));
+}
+
 export function normCompany(s: string): string {
   return (s || "")
     .toLowerCase()

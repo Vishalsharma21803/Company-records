@@ -1,16 +1,26 @@
 // node --test worker/tests/email_triage.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTask, extractLinks, nextStage, parseVerdict, stageKind } from "../email_triage_lib.mjs";
+import { buildTask, extractLinks, nextStage, parseVerdict, stageKind, storageForCategory } from "../email_triage_lib.mjs";
 import { judge } from "../email_triage.mjs";
 
 const links = ["https://www.hackerrank.com/test/abc123", "https://calendly.com/acme/30min"];
 
 test("a valid verdict is kept, an invented link is dropped", () => {
-  const v = parseVerdict('Sure: {"category":"action","kind":"assessment","summary":"HackerRank OA, 90 min.","due":"10 Dec 2026, 11:59 PM IST","link":"https://www.hackerrank.com/test/abc123"}', links);
-  assert.deepEqual(v, { category: "action", kind: "assessment", summary: "HackerRank OA, 90 min.", due: "10 Dec 2026, 11:59 PM IST", link: links[0] });
+  const v = parseVerdict('Sure: {"category":"action","kind":"assessment","company_name":"Acme","summary":"HackerRank OA, 90 min.","due":"10 Dec 2026, 11:59 PM IST","link":"https://www.hackerrank.com/test/abc123"}', links);
+  assert.deepEqual(v, { category: "action", kind: "assessment", company_name: "Acme", summary: "HackerRank OA, 90 min.", due: "10 Dec 2026, 11:59 PM IST", link: links[0] });
   const made = parseVerdict('{"category":"action","kind":"interview","summary":"x","due":null,"link":"https://evil.example/phish"}', links);
   assert.equal(made.link, null);
+  assert.equal(made.company_name, null);
+});
+test("noise emails strip heavy HTML and trim body text for storage safety", () => {
+  const big = "x".repeat(5000);
+  const trimmed = storageForCategory("noise", big, "<html>big promo</html>");
+  assert.equal(trimmed.bodyHtml, null);
+  assert.equal(trimmed.bodyText.length, 2000);
+  const kept = storageForCategory("action", big, "<p>interview</p>");
+  assert.equal(kept.bodyHtml, "<p>interview</p>");
+  assert.equal(kept.bodyText.length, 5000);
 });
 test("bad model output throws, so the email stays visible and is retried", () => {
   assert.throws(() => parseVerdict("no json here", links));
