@@ -69,7 +69,7 @@ export function Drawer({ job, onClose, onPatch, onPatchReferral, reload }: {
             <button onClick={onClose} aria-label="Close" className="rounded-lg p-2 hover:bg-slate-100" data-testid="drawer-close"><X className="size-5" /></button>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <a href={job.apply_url || job.url} target="_blank" rel="noreferrer" className="workspace-primary inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700">Apply<ArrowUpRight className="size-4" /></a>
+            <a href={job.apply_url || job.url} target="_blank" rel="noreferrer" onClick={() => { try { if (navigator.sendBeacon) navigator.sendBeacon(`/api/jobs/${job.id}/apply-click`); else fetch(`/api/jobs/${job.id}/apply-click`, { method: "POST", keepalive: true }).catch(() => {}); } catch { /* ignore */ } }} className="workspace-primary inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700">Apply<ArrowUpRight className="size-4" /></a>
             <select aria-label="Stage" value={job.stage} onChange={(e) => patch({ stage: e.target.value }, "Stage updated")} className={cx(stageSelectCls(job.stage), "text-sm py-1.5")}>
               {STAGES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
             </select>

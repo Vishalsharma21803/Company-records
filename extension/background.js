@@ -10,7 +10,7 @@ async function api(path, init = {}) {
 }
 async function json(path, init) { const r = await api(path, init); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || `Dashboard error ${r.status}`); return j; }
 
-// per-tab session: { active, jobId, matches, confident, host }
+// per-tab session: { active, jobId, matches, readyJobs, confident, host, pageContext }
 const key = (tabId) => `s:${tabId}`;
 async function getS(tabId) { return (await chrome.storage.session.get(key(tabId)))[key(tabId)] || {}; }
 async function setS(tabId, patch) { const s = { ...(await getS(tabId)), ...patch }; await chrome.storage.session.set({ [key(tabId)]: s }); return s; }
@@ -18,25 +18,59 @@ let profileCache = { at: 0, profile: null };
 async function profile(fresh = false) { if (!fresh && Date.now() - profileCache.at < 120000 && profileCache.profile) return profileCache.profile; const j = await json("/api/autofill/profile"); profileCache = { at: Date.now(), profile: j.profile }; return j.profile; }
 const site = (u) => { try { return new URL(u).hostname.split(".").slice(-2).join("."); } catch { return ""; } };
 
+async function readPageContext(tabId, tab) {
+  try {
+    const res = await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [0] },
+      func: () => (globalThis.DotCore?.extractPageContext ? globalThis.DotCore.extractPageContext() : null),
+    });
+    if (res?.[0]?.result) return res[0].result;
+  } catch { /* fallback to tab url/title */ }
+  return { url: tab.url || "", title: tab.title || "", company: "", jobTitle: "", hostCompany: "", reqId: "", jdSnippet: "", platform: "generic" };
+}
+
 async function start(tab) {
   const { token } = await cfg();
   if (!token) { chrome.runtime.openOptionsPage(); return; }
   if (!/^https?:/.test(tab.url || "")) return;
+  // Inject scripts first so we can read rich page context (JSON-LD, ATS headings, company slug) before matching.
+  await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["core.js", "content.js"] }).catch(() => {});
+  const pageContext = await readPageContext(tab.id, tab);
   let s = await getS(tab.id);
-  if (!s.jobId) {
+  const urlChanged = s.lastUrl && s.lastUrl !== tab.url;
+  if (!s.jobId || urlChanged) {
     try {
-      const m = await json(`/api/autofill/match?url=${encodeURIComponent(tab.url)}&title=${encodeURIComponent(tab.title || "")}`);
-      s = await setS(tab.id, { matches: m.matches, confident: m.confident, jobId: m.confident ? m.matches[0].id : (s.jobId || null) });
-    } catch { /* panel shows the error from session */ }
+      const qs = new URLSearchParams({
+        url: tab.url || "",
+        title: pageContext.title || tab.title || "",
+        company: pageContext.company || "",
+        job_title: pageContext.jobTitle || "",
+        host_company: pageContext.hostCompany || "",
+        req_id: pageContext.reqId || "",
+      });
+      const m = await json(`/api/autofill/match?${qs.toString()}`);
+      s = await setS(tab.id, {
+        matches: m.matches || [],
+        readyJobs: m.ready_jobs || [],
+        confident: Boolean(m.confident),
+        jobId: m.confident && m.matches?.[0] ? m.matches[0].id : (urlChanged ? null : (s.jobId || null)),
+        pageContext,
+        lastUrl: tab.url,
+      });
+    } catch {
+      await setS(tab.id, { pageContext, lastUrl: tab.url });
+    }
+  } else {
+    await setS(tab.id, { pageContext, lastUrl: tab.url });
   }
   await setS(tab.id, { active: false, host: site(tab.url) });
-  await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["core.js", "content.js"] }).catch(() => {});
   // Only opens the panel. Nothing is filled until you press Start in it.
   await chrome.tabs.sendMessage(tab.id, { cmd: "open" }).catch(() => {});
 }
+globalThis.start = start;
 chrome.action.onClicked.addListener(start);
 chrome.commands.onCommand.addListener(async (c) => { if (c === "start-fill") { const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); if (tab) start(tab); } });
-// dot does not follow you to the next page by itself. Open the panel and press Start (or Fill new fields) when you want it to fill again.
+// dot does not follow you to the next page by itself. Open the panel and press Start (or Scan new step) when you want it to fill again.
 chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove(key(tabId)));
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -44,10 +78,52 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
     try {
       switch (msg.cmd) {
-        case "session": { const s = await getS(tabId); return reply({ ok: true, profile: await profile(msg.fresh === true), jobId: s.jobId || null, matches: s.matches || [], confident: Boolean(s.confident) }); }
-        case "setJob": { await setS(tabId, { jobId: msg.jobId, confident: false }); await chrome.tabs.sendMessage(tabId, { cmd: "job", jobId: msg.jobId }); return reply({ ok: true }); }
-        case "search": { const m = await json(`/api/autofill/match?q=${encodeURIComponent(msg.q)}`); const s = await getS(tabId); const keep = (s.matches || []).filter((x) => x.id === s.jobId); await setS(tabId, { matches: [...keep, ...m.matches.filter((x) => x.id !== s.jobId)] }); return reply({ ok: true, matches: [...keep, ...m.matches.filter((x) => x.id !== s.jobId)] }); }
-        case "answers": { const j = await json("/api/autofill/answers", { method: "POST", body: JSON.stringify({ job_id: msg.jobId || null, page_url: msg.url, manual: msg.manual === true, questions: msg.questions }) }); return reply(j); }
+        case "session": {
+          const s = await getS(tabId);
+          return reply({
+            ok: true,
+            profile: await profile(msg.fresh === true),
+            jobId: s.jobId || null,
+            matches: s.matches || [],
+            readyJobs: s.readyJobs || [],
+            confident: Boolean(s.confident),
+            pageContext: s.pageContext || null,
+          });
+        }
+        case "setJob": {
+          await setS(tabId, { jobId: msg.jobId, confident: false });
+          await chrome.tabs.sendMessage(tabId, { cmd: "job", jobId: msg.jobId }).catch(() => {});
+          return reply({ ok: true });
+        }
+        case "search": {
+          const m = await json(`/api/autofill/match?q=${encodeURIComponent(msg.q)}`);
+          const s = await getS(tabId);
+          const allKnown = [...(s.matches || []), ...(s.readyJobs || [])];
+          const keep = allKnown.filter((x) => x.id === s.jobId).slice(0, 1);
+          const merged = [...keep, ...(m.matches || []).filter((x) => x.id !== s.jobId)];
+          await setS(tabId, { matches: merged });
+          return reply({ ok: true, matches: merged });
+        }
+        case "answers": {
+          const s = await getS(tabId);
+          const pc = msg.pageContext || s.pageContext;
+          const page_context = pc ? {
+            company: String(pc.company || "").slice(0, 160) || undefined,
+            job_title: String(pc.jobTitle || "").slice(0, 200) || undefined,
+            jd_snippet: String(pc.jdSnippet || "").slice(0, 2500) || undefined,
+          } : undefined;
+          const j = await json("/api/autofill/answers", {
+            method: "POST",
+            body: JSON.stringify({
+              job_id: msg.jobId || null,
+              page_url: msg.url,
+              manual: msg.manual === true,
+              page_context,
+              questions: msg.questions,
+            }),
+          });
+          return reply(j);
+        }
         case "resume": {
           const r = await api(`/api/autofill/resume${msg.jobId ? `?job_id=${msg.jobId}` : ""}`);
           if (!r.ok) return reply({ ok: false });

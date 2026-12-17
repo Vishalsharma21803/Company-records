@@ -34,9 +34,16 @@ function ResumeButton({ job }: { job: JobRow }) {
   );
 }
 
+function recordApplyClick(jobId: string) {
+  try {
+    if (navigator.sendBeacon) navigator.sendBeacon(`/api/jobs/${jobId}/apply-click`);
+    else fetch(`/api/jobs/${jobId}/apply-click`, { method: "POST", keepalive: true }).catch(() => {});
+  } catch { /* ignore */ }
+}
+
 function ApplyButton({ job }: { job: JobRow }) {
   return (
-    <a href={job.apply_url || job.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} data-testid="apply-link"
+    <a href={job.apply_url || job.url} target="_blank" rel="noreferrer" onClick={(e) => { e.stopPropagation(); recordApplyClick(job.id); }} data-testid="apply-link"
       className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm">
       Apply<ArrowUpRight className="size-3.5" />
     </a>

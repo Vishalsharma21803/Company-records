@@ -121,3 +121,52 @@ test("manual Ask dot returns an answer for the company-interest prompt", async (
   expect(body.answers[0].answer.length).toBeLessThanOrEqual(320);
   expect(body.answers[0].warning).toBeUndefined();
 });
+
+test("A8 match: external ATS page matches via company/title/host_company, returns ready_jobs, and uses recent Apply click", async ({ page, request }) => {
+  const t = await token(page);
+  const all = await jobs(request, page);
+  const bain = all.find((j) => /bain/i.test(j.company || j.company_name || ""))!;
+  expect(bain).toBeTruthy();
+
+  // External ATS URL (not the saved LinkedIn URL) still matches confidently via page company + title
+  const extMatch = await (await request.get(
+    `/api/autofill/match?url=${encodeURIComponent("https://bain.wd5.myworkdayjobs.com/en-US/Careers/job/Gurugram/Apply")}&company=${encodeURIComponent("Bain & Company")}&job_title=${encodeURIComponent(bain.title)}&host_company=bain`,
+    { headers: H(t) },
+  )).json();
+  expect(extMatch.confident).toBe(true);
+  expect(extMatch.matches[0].id).toBe(bain.id);
+  expect(Array.isArray(extMatch.ready_jobs)).toBe(true);
+
+  // Clicking Apply on the dashboard records last_apply_click and surfaces the job on opaque external forms
+  const clickRes = await page.request.post(`/api/jobs/${bain.id}/apply-click`);
+  expect(clickRes.ok()).toBeTruthy();
+  const opaque = await (await request.get(
+    `/api/autofill/match?url=${encodeURIComponent("https://smartapply.indeed.com/beta/indeedapply/form/questions-module/questions/3")}&title=${encodeURIComponent("Indeed Apply")}`,
+    { headers: H(t) },
+  )).json();
+  expect(opaque.matches[0]?.id).toBe(bain.id);
+});
+
+test("A9 answers guard: blocks opaque field IDs, CAPTCHAs, and sensitive personal facts without calling AI", async ({ page, request }) => {
+  const t = await token(page);
+  const r = await request.post("/api/autofill/answers", {
+    headers: H(t),
+    data: {
+      page_url: "https://5dvdc.zohorecruit.in/jobs/Careers/43360000004846702/Jr-Frontend-Engineer",
+      questions: [
+        { id: "q0", question: "rec form 43360000001500311" },
+        { id: "q1", question: "Date of Birth Year" },
+        { id: "q2", question: "Marital Status" },
+        { id: "q3", question: "PAN ID (Format: AAAAA####A)" },
+        { id: "q4", question: "Solve the math problem shown in the image to continue." },
+      ],
+    },
+  });
+  expect(r.status(), await r.text()).toBe(200);
+  const body = await r.json();
+  expect(body.answers).toHaveLength(5);
+  for (const a of body.answers) {
+    expect(a.answer).toBe("");
+    expect(a.warning).toBeTruthy();
+  }
+});

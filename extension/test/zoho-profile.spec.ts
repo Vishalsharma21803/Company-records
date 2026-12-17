@@ -174,7 +174,7 @@ test("a new education row does not reuse a school already filled in the same for
     row.innerHTML = '<label>Institute / School<input id="added"></label><label>Degree<input></label>';
     document.querySelector("form")!.appendChild(row);
   });
-  await page.evaluate(() => new Promise((res) => (window as any).__listeners[0]({ cmd: "rescan" }, {}, res)));   // you press "Fill new fields"
+  await page.evaluate(() => new Promise((res) => (window as unknown as { __listeners: Array<(m: unknown, s: unknown, cb: (r: unknown) => void) => void> }).__listeners[0]({ cmd: "rescan" }, {}, res)));   // you press "Fill new fields"
   await expect.poll(async () => page.evaluate(() => {
     const state = (window as unknown as { __dotApply: { processed: WeakSet<Element> } }).__dotApply;
     return state.processed.has(document.querySelector("#added")!);
