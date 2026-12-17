@@ -283,7 +283,8 @@
       const role = (el.getAttribute("role") || "").toLowerCase();
       if (tag === "input" && SKIP_TYPES.test(type)) continue;
       if (role === "searchbox") continue;
-      if (el.closest("lyte-search, lyte-drop-box, .lyteSearchInput")) continue;
+      if (el.closest("lyte-search, lyte-drop-box, .lyteSearchInput, lyte-popover, .skl-sugg-pop-over")) continue;
+      if (el.name === "skillTags" && el.closest("rec-skills-component, skills-tag, .skl-sugg-pop-over")) continue;
       if (rootIsBody && el.closest("header, nav, [role='banner'], [role='navigation'], [role='search']")) continue;
       if (el.disabled || el.getAttribute("aria-disabled") === "true" || (el.readOnly && type !== "file" && role !== "combobox" && role !== "listbox" && !el.getAttribute("aria-haspopup"))) continue;
       if (/search|captcha|g-recaptcha|newsletter|coupon/i.test(`${el.name} ${el.id} ${el.className}`) && !/location|skill/i.test(`${el.name} ${el.id} ${el.getAttribute("aria-label") || ""}`)) continue;
@@ -464,7 +465,11 @@
     if (/^email$/.test(ac) || f.el?.type === "email") return /\b(alternate|alternative|secondary|home)\b/.test(lab + " " + extra) ? "alt_contact" : "email";
     if (/^tel/.test(ac) || f.el?.type === "tel") return /\b(alternate|alternative|secondary|home|emergency)\b/.test(lab + " " + extra) ? "alt_contact" : /country/.test(lab + " " + extra) ? "phone_code" : "phone";
     if (f.kind === "file") {
-      if (f.el?.closest?.("[class*='autofill-input'],[class*='autofill-pane']")) return "file_other";
+      // Never upload into "Autofill Application from Resume" / Zoho EasyResume / Workday resume-parser boxes:
+      // they trigger server-side resume parsing seconds later and overwrite Address, Education, Experience, and Skills!
+      if (f.el?.closest?.("[class*='autofill-input'],[class*='autofill-pane'],[class*='easyresume' i],[class*='easy-resume' i],[class*='resume-parse' i],[class*='parse-resume' i],[class*='autofill-resume' i],[data-automation-id*='autofill' i]")) return "file_other";
+      const fileSig = `${lab} ${extra} ${f.name || ""} ${f.el?.id || ""}`;
+      if (/\b(?:autofill|auto[- ]?fill|easy\s*resume|easyresume|parse\s*resume|resume\s*parser|pre[- ]?fill|quick\s*apply)\b/i.test(fileSig)) return "file_other";
       const h = `${lab} ${extra}`;
       return /cover/.test(h) ? "cover_letter_file" : /resume|cv|attach|upload|document/.test(h) || !h.trim() ? "resume" : "file_other";
     }
@@ -881,6 +886,12 @@
       }
       return opts.filter((o) => (o.el.selected ?? o.el.checked) && !PH_RX.test(o.text)).map((o) => o.text).join(", ") || false;
     }
+    const hasLimitNotice = (doc, scope) => {
+      const rx = /(?:only|max(?:imum)?|up to|more than|exceed(?:ed)?)\s*\d+\s*skills?|skill(?:s)?\s*limit\s*(?:reached|exceeded)|cannot add more\s*skills?/i;
+      const nodes = [...(scope?.querySelectorAll?.("[role=alert],[class*=error],[class*=toast],[class*=alert],[class*=warn],[class*=limit],[class*=msg]") || []),
+        ...doc.querySelectorAll("[role=alert],[class*=toast],[class*=notify],[class*=snackbar],[class*=banner],.lyteMessage,.cxAlert,.zrc-alert,.rec-alert")];
+      return nodes.some((n) => visible(n) && rx.test(textOf(n)));
+    };
     if (f.kind !== "combobox") {
       // Zoho Recruit <rec-skills-component> / <skills-tag> (#addSkills) and similar type-and-click skill tag inputs.
       // Zoho renders suggestions in a document-level portal (ul.skl-suggested-skill li), outside rec-skills-component!
@@ -897,12 +908,16 @@
             .map((n) => clean(textOf(n)).replace(/\s*[×✕✖]$/, "").trim())
             .filter((t) => t && t.length <= 40);
         };
+        const maxAttr = host?.getAttribute?.("data-max-selections") || host?.getAttribute?.("lt-prop-max-count") || el.getAttribute("data-max-selections");
+        const maxChips = maxAttr && /^\d+$/.test(maxAttr) ? Math.min(50, Number(maxAttr)) : 50;
         const existingChips = readChips();
         const existingKeys = new Set(existingChips.map(keyOf));
         const added = [...existingChips];
         const SKILL_SUGG_SEL = "ul.skl-suggested-skill li, [role=option], .MuiAutocomplete-option, .ant-select-item-option, .ng-option, .select2-results__option, .sugg-item, .skill-suggestion";
         el.scrollIntoView?.({ block: "nearest" });
+        let consecutiveFails = 0;
         for (const skill of cleanList.slice(0, 12)) {
+          if (readChips().length >= maxChips || hasLimitNotice(doc, host)) break;
           const wantKey = keyOf(skill);
           if (existingKeys.has(wantKey)) continue;
           const beforeCount = readChips().length;
@@ -942,14 +957,16 @@
             await sleep(25);
             const nowChips = readChips();
             if (nowChips.length > beforeCount || nowChips.some((c) => keyOf(c) === wantKey)) { confirmed = true; break; }
-            if (!el.value && !hit) { confirmed = true; break; }
+            if (!el.value && !hit && !hasLimitNotice(doc, host)) { confirmed = true; break; }
           }
           if (confirmed) {
             added.push(skill);
             existingKeys.add(wantKey);
-          } else if (el.value) {
-            nativeSet(el, "");
-            fire(el, "input");
+            consecutiveFails = 0;
+          } else {
+            if (el.value) { nativeSet(el, ""); fire(el, "input"); }
+            consecutiveFails++;
+            if (hasLimitNotice(doc, host) || consecutiveFails >= 2) break;
           }
         }
         if (el.value) { nativeSet(el, ""); fire(el, "input"); }
@@ -972,7 +989,7 @@
       widget.querySelector("[aria-multiselectable=true]") || old.length > 0;
     if (!declaredMulti && old.length) return old.join(", ");
     const maxAttr = widget.getAttribute("data-max-selections") || widget.getAttribute("lt-prop-max-count");
-    const max = maxAttr && /^\d+$/.test(maxAttr) ? Number(maxAttr) : Infinity;
+    const max = maxAttr && /^\d+$/.test(maxAttr) ? Math.min(50, Number(maxAttr)) : (kind === "skills" ? 50 : Infinity);
     const wanted = new Map(cleanList.map((text) => [keyOf(text), text]));
     const search = (value) => { nativeSet(input, value); fire(input, "input"); input.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: value.at(-1) || "Backspace" })); };
     const open = async () => { if (!tagOptions(el).length) { realClick(openButton); await sleep(110); } };
@@ -982,7 +999,7 @@
     const fullMenu = widget.matches("lyte-dropdown[lt-prop-type=multisearch]") && initialOptions.length >= 20;
     const offered = new Set(initialOptions.map((option) => keyOf(textOf(option))));
     for (const [key, want] of wanted) {
-      if (choices.size >= max || !visible(el)) break;
+      if (choices.size >= max || !visible(el) || hasLimitNotice(el.ownerDocument, widget)) break;
       if (choices.has(key) || (fullMenu && !offered.has(key))) continue;
       await open();
       let hit = tagOptions(el).find((o) => keyOf(textOf(o)) === key && o.getAttribute("aria-disabled") !== "true");
