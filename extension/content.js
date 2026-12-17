@@ -99,37 +99,21 @@
         platformName: C.platform() === "generic" ? "Company website" : C.platform()[0].toUpperCase() + C.platform().slice(1),
       }).filter((item) => pendingElements.has(item.field.el));
       if (isTop) Panel.setProgress(`Filling ${plan.filter((i) => i.status === "fill" || i.status === "correct").length || plan.length} fields…`);
-      // 1) fixed values from the profile: instant, no AI
-      const filledChecks = [];
+
+      // Kick off pre-warmed resume fetch immediately in parallel with DOM fills.
+      const resumeItems = plan.filter((i) => i.kind === "resume");
+      const resumePromise = resumeItems.length ? ensureResume() : Promise.resolve(null);
+
+      // Partition fill items into: fast synchronous inputs, comboboxes (need sequential popups), and slow list/chip widgets (run in parallel with AI!).
+      const fastItems = [], comboItems = [], listItems = [], filledChecks = [];
       for (const it of plan) {
         S.items.push(it);
-        // Re-scan after you edited a field we had filled: keep your edit, never overwrite it.
         const mine = S.setBy.get(it.field.el);
         if (mine !== undefined && (it.status === "correct" || it.status === "fill") && it.current && String(it.current) !== String(mine)) { it.status = "ok-existing"; it.note = "Kept your edit"; }
         if (it.status === "fill" || it.status === "correct") {
-          const shown = await C.apply(it);
-          if (shown) S.setBy.set(it.field.el, it.field.el.value ?? shown);
-          if (!shown && C.canFallbackPicklist?.(it)) {
-            const opts = it.field.options?.length ? it.field.options : (it.field.kind === "combobox" ? await C.peekOptions(it.field.el) : []);
-            if (opts.length >= 2) {
-              it.field.options = opts;
-              it.status = "ai";
-              it.source = "ai";
-              it.ui = "pending";
-              it.customQuestion = `${it.field.label} (pick the closest option for: ${Array.isArray(it.value) ? it.value.join(", ") : it.value})`;
-              it.note = "Matching custom dropdown options…";
-            } else {
-              it.shown = it.value; it.ui = "failed"; it.note = "Couldn’t set this field; please fill it";
-            }
-          } else {
-            it.shown = shown || it.value; it.ui = shown ? (it.status === "correct" ? "corrected" : "filled") : "failed";
-            if (!shown) it.note = "Couldn’t set this field; please fill it";
-            if (it.status === "correct" && shown) it.note = `Was “${String(it.current).slice(0, 60)}”`;
-            if (shown && it.soft) { it.ui = "check"; it.note = it.soft; }
-            if (shown && (it.ui === "filled" || it.ui === "corrected") && /^(text|textarea|number|select)$/.test(it.field.kind) && !Array.isArray(it.value)) {
-              filledChecks.push(it);
-            }
-          }
+          if (Array.isArray(it.value)) listItems.push(it);
+          else if (it.field.kind === "combobox") comboItems.push(it);
+          else fastItems.push(it);
         } else if (it.status === "ok-existing") { it.ui = "existing"; it.shown = it.shown ?? String(it.current ?? ""); }
         else if (it.status === "check") it.ui = "check";
         else if (it.status === "resume") it.ui = "check";
@@ -137,44 +121,94 @@
         else it.ui = null;
         if (it.ui) outline(targetEl(it.field), it.ui === "pending" ? "check" : it.ui);
       }
-      // Post-fill sanity verification: catch controlled React/Angular/Zoho inputs that silently wiped our value
-      if (filledChecks.length) {
-        await C.sleep(180);
-        for (const it of filledChecks) {
-          if (isTouched(it.field)) continue;
-          const nowVal = C.visibleValue?.(it.field);
-          if (!nowVal) {
-            it.ui = "check";
-            it.note = "The page cleared this value — please check it";
-            outline(targetEl(it.field), "check");
+
+      const applyOne = async (it) => {
+        const shown = await C.apply(it);
+        if (shown) S.setBy.set(it.field.el, it.field.el.value ?? shown);
+        if (!shown && C.canFallbackPicklist?.(it)) {
+          const opts = it.field.options?.length ? it.field.options : (it.field.kind === "combobox" ? await C.peekOptions(it.field.el) : []);
+          if (opts.length >= 2) {
+            it.field.options = opts;
+            it.status = "ai";
+            it.source = "ai";
+            it.ui = "pending";
+            it.customQuestion = `${it.field.label} (pick the closest option for: ${Array.isArray(it.value) ? it.value.join(", ") : it.value})`;
+            it.note = "Matching custom dropdown options…";
+          } else {
+            it.shown = it.value; it.ui = "failed"; it.note = "Couldn’t set this field; please fill it";
+          }
+        } else {
+          it.shown = shown || it.value; it.ui = shown ? (it.status === "correct" ? "corrected" : "filled") : "failed";
+          if (!shown) it.note = "Couldn’t set this field; please fill it";
+          if (it.status === "correct" && shown) it.note = `Was “${String(it.current).slice(0, 60)}”`;
+          if (shown && it.soft) { it.ui = "check"; it.note = it.soft; }
+          if (shown && (it.ui === "filled" || it.ui === "corrected") && /^(text|textarea|number|select)$/.test(it.field.kind) && !Array.isArray(it.value)) {
+            filledChecks.push(it);
           }
         }
+        if (it.ui) outline(targetEl(it.field), it.ui === "pending" ? "check" : it.ui);
+      };
+
+      // Phase 1 (~30ms): instant text / select / radio / checkbox fields
+      for (const it of fastItems) await applyOne(it);
+      // Phase 2 (~250ms): comboboxes (captures unmatched picklist options on the spot with zero re-opening)
+      for (const it of comboItems) await applyOne(it);
+
+      // Attach pre-warmed resume immediately
+      if (resumeItems.length) {
+        const r = await resumePromise;
+        for (const it of resumeItems) {
+          if (!r) { it.ui = "check"; it.note = "No resume PDF found in the dashboard"; continue; }
+          const ok = await C.setFile(it.field.el, r.file);
+          it.ui = ok ? "filled" : "failed"; it.shown = ok ? `${r.file.name}${r.source === "job" ? "" : " (default resume)"}` : ""; it.note = ok ? r.label : "Upload blocked by the page; attach it yourself";
+          outline(targetEl(it.field), it.ui);
+        }
       }
+
       for (const it of S.items) if (!it.ui && C.canAsk(it)) {
         it.ui = "check";
         it.note = C.needsCustomQuestion?.(it)
           ? "Optional box (question unclear) — type a question below or fill directly."
           : "Optional field — click Ask dot if you want a draft.";
       }
-      S.items = S.items.filter((i) => i.ui);
+      S.items = S.items.filter((i) => i.ui || listItems.includes(i));
       report();
-      // 2) resume upload
-      const resumeItems = plan.filter((i) => i.kind === "resume");
-      if (resumeItems.length && isTop) Panel.setProgress("Attaching resume PDF…");
-      for (const it of resumeItems) {
-        const r = await ensureResume();
-        if (!r) { it.ui = "check"; it.note = "No resume PDF found in the dashboard"; continue; }
-        const ok = await C.setFile(it.field.el, r.file);
-        it.ui = ok ? "filled" : "failed"; it.shown = ok ? `${r.file.name}${r.source === "job" ? "" : " (default resume)"}` : ""; it.note = ok ? r.label : "Upload blocked by the page; attach it yourself";
-        outline(targetEl(it.field), it.ui);
-      }
-      report();
-      // 3) automatic AI answers for required / clear open-ended questions & unmatched custom picklists (batched & deduplicated)
+
+      // Phase 3 (PARALLEL NETWORK, SERIAL DOM FOCUS): overlap Ask dot HTTP request with Skill Set chip entry,
+      // while ensuring AI DOM writes wait until Skill Set finishes so focus never collides on Zoho #addSkills!
       const ai = plan.filter((item) => item.status === "ai" && C.canAsk(item) && !C.needsCustomQuestion?.(item));
       if (ai.length && isTop) Panel.setProgress(`Drafting ${ai.length} AI answer${ai.length > 1 ? "s" : ""}…`);
-      for (let offset = 0; S.started && offset < ai.length; offset += 8) {
-        await askFields(ai.slice(offset, offset + 8).filter((item) => !item.askedManually), false);
-      }
+
+      let releaseDom = () => {};
+      S.domGate = listItems.length ? new Promise((r) => { releaseDom = r; }) : Promise.resolve();
+      const runListsAndVerify = async () => {
+        try {
+          for (const it of listItems) await applyOne(it);
+        } finally {
+          releaseDom();
+        }
+        if (filledChecks.length) {
+          await C.sleep(120);
+          for (const it of filledChecks) {
+            if (isTouched(it.field)) continue;
+            const nowVal = C.visibleValue?.(it.field);
+            if (!nowVal) {
+              it.ui = "check";
+              it.note = "The page cleared this value — please check it";
+              outline(targetEl(it.field), "check");
+            }
+          }
+        }
+        S.items = S.items.filter((i) => i.ui);
+        report();
+      };
+      const runAi = async () => {
+        for (let offset = 0; S.started && offset < ai.length; offset += 8) {
+          await askFields(ai.slice(offset, offset + 8).filter((item) => !item.askedManually), false);
+        }
+      };
+      await Promise.all([runListsAndVerify(), runAi()]);
+      S.domGate = null;
     } finally {
       if (isTop) Panel.setProgress("");
       S.busy = false;
@@ -185,6 +219,9 @@
   async function start(opts = {}) {
     const init = await send({ cmd: "session", fresh: true });
     if (!init?.ok) { if (isTop) Panel.error(init?.error || "Open the extension options and add your dashboard token."); return; }
+    if (init.answerCache && typeof init.answerCache === "object") {
+      for (const [k, v] of Object.entries(init.answerCache)) if (!S.answerCache.has(k)) S.answerCache.set(k, v);
+    }
     const profileChanged = S.profile && JSON.stringify(S.profile) !== JSON.stringify(init.profile);
     S.profile = init.profile; S.jobId = init.jobId || null; S.started = true;
     S.pageContext = init.pageContext || (C.extractPageContext ? C.extractPageContext() : null);
@@ -269,6 +306,8 @@
       }
       const page = new URL(location.href); page.search = ""; page.hash = "";
       const reply = toSend.length ? await send({ cmd: "answers", jobId, url: page.href, manual, pageContext: S.pageContext, questions: toSend }) : { answers: [] };
+      if (!manual && S.domGate) await S.domGate;
+      const newCache = {};
       for (const { it, id, before } of batch) {
         const answer = cachedHits.has(id)
           ? { id, answer: cachedHits.get(id) }
@@ -278,7 +317,11 @@
           it.note = answer?.warning || reply?.error || "No usable answer returned. Click Ask dot to try this question on its own.";
         } else {
           const qText = C.questionText(it.field, it.customQuestion);
-          if (qText && !it.field.options?.length) S.answerCache.set(cacheKey(qText), answer.answer);
+          if (qText && !it.field.options?.length) {
+            const ck = cacheKey(qText);
+            S.answerCache.set(ck, answer.answer);
+            newCache[ck] = answer.answer;
+          }
           if (!S.started || S.jobId !== jobId || !C.visible(it.field.el) || before !== fieldState(it.field) ||
             (manual && before && before !== S.setBy.get(it.field.el))) {
             it.ui = "check"; it.note = "Existing value kept. Review the draft below."; it.draft = answer.answer;
@@ -295,6 +338,7 @@
         }
         if (S.started) outline(targetEl(it.field), it.ui);
       }
+      if (Object.keys(newCache).length) send({ cmd: "cacheAnswers", entries: newCache });
     } catch {
       for (const { it } of batch) { it.ui = "check"; it.note = "Couldn’t finish this answer. Click Ask dot to retry."; }
     } finally {
@@ -339,6 +383,13 @@
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     (async () => {
       if (msg.cmd === "open") { if (isTop) await Panel.mount(true); trackEdits(true); reply({ ok: true }); return; }   // panel only: nothing is filled until you press Start
+      if (msg.cmd === "quickStart" && isTop) {
+        if (!Panel.host?.isConnected) { reply({ handled: false }); return; }
+        const btn = Panel.root.querySelector(".startbtn:not([hidden])") || Panel.root.querySelector(".rescan:not([hidden])");
+        btn?.click();
+        reply({ handled: true });
+        return;
+      }
       if (msg.cmd === "start") { if (isTop) await Panel.mount(); await start(msg); reply({ ok: true }); return; }
       if (msg.cmd === "job") { S.jobId = msg.jobId; S.resume = null; S.answerCache.clear(); reply({ ok: true }); return; }
       if (msg.cmd === "rescan") { await start({ rescan: true }); reply({ ok: true }); return; }
@@ -508,7 +559,17 @@
       const aiCount = cnt("ai");
       const reviewCount = cnt("check") + cnt("pending") + cnt("failed");
       const openAskable = all.filter((r) => r.canAsk && !r.needsPrompt && r.status === "check" && !r.value && !r.draft).length;
-      this.root.querySelector(".sum").innerHTML = `<span class="g">${cnt("filled") + cnt("existing")} filled</span><span class="b">${cnt("corrected")} corrected</span><span class="v">${aiCount} AI drafts</span><span class="y">${cnt("check") + cnt("pending")} for you</span><span class="r">${cnt("failed")} failed</span>`;
+      const reviewItems = all.filter((r) => r.status === "failed" || r.status === "check" || r.status === "ai");
+      const jumpPill = reviewItems.length ? `<button class="jumpnext" type="button" title="Scroll straight to the next item that needs your review">Next to review ↓</button>` : "";
+      this.root.querySelector(".sum").innerHTML = `<span class="g">${cnt("filled") + cnt("existing")} filled</span><span class="b">${cnt("corrected")} corrected</span><span class="v">${aiCount} AI drafts</span><span class="y">${cnt("check") + cnt("pending")} for you</span><span class="r">${cnt("failed")} failed</span>${jumpPill}`;
+      const jumpBtn = this.root.querySelector(".jumpnext");
+      if (jumpBtn) {
+        jumpBtn.onclick = () => {
+          this.reviewCursor = ((this.reviewCursor ?? -1) + 1) % reviewItems.length;
+          const target = reviewItems[this.reviewCursor];
+          send({ cmd: "toFrame", frameId: target.frameId, payload: { cmd: "jump", idx: target.idx } });
+        };
+      }
       const tabs = this.root.querySelector(".tabs");
       tabs.hidden = all.length === 0;
       tabs.querySelector('[data-f="all"]').textContent = `All (${all.length})`;
@@ -599,5 +660,6 @@
   button{font:inherit;border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:5px 8px;cursor:pointer;margin-right:4px}button.primary{background:#4f46e5;color:#fff;border-color:#4f46e5}
   footer{display:flex;gap:5px;padding:8px 12px;border-top:1px solid #f1f5f9}footer button{flex:1;margin:0;font-size:12px;font-weight:600}
   .util{display:flex;align-items:center;justify-content:space-between;padding:4px 12px 8px;color:#64748b;font-size:11px}
-  .linkbtn{border:0;background:transparent;padding:0;margin:0;color:#4f46e5;text-decoration:underline;font-size:11px;cursor:pointer}`;
+  .linkbtn{border:0;background:transparent;padding:0;margin:0;color:#4f46e5;text-decoration:underline;font-size:11px;cursor:pointer}
+  .jumpnext{margin-left:auto;border:1px solid #c7d2fe;background:#eef2ff;color:#4338ca;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:600;cursor:pointer}`;
 })();

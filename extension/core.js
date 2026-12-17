@@ -662,6 +662,7 @@
     el.dispatchEvent(new InputEvent("input", { bubbles: true, data: value, inputType: "insertText" }));
     fire(el, "change"); el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "End" }));
     el.blur?.(); fire(el, "blur", "focusout");
+    if (el.value === value || norm(el.value) === norm(value)) return true;
     await sleep(10);
     return el.value === value || norm(el.value) === norm(value);
   }
@@ -708,14 +709,20 @@
     return [...doc.querySelectorAll(".select__menu [class*=option], [id*=react-select][id*=option], .MuiPopover-root .MuiMenuItem-root, .ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option")].filter(visible);
   }
   async function pickFrom(el, want, kind, rounds) {
-    for (let t = 0; t < rounds; t++) {
-      await sleep(120);
+    let seenOpts = 0;
+    const maxPolls = Math.max(rounds, 16);
+    for (let t = 0; t < maxPolls; t++) {
+      await sleep(t === 0 ? 15 : 22);
       const opts = comboOptions(el);
       if (opts.length) {
+        seenOpts++;
         const texts = opts.map((o) => textOf(o));
         const i = matchOption(texts, want, kind);
-        if (i >= 0) { opts[i].scrollIntoView?.({ block: "nearest" }); realClick(opts[i]); await sleep(80); return texts[i]; }
-        if (t >= 3) return null;      // options are showing, none fits
+        if (i >= 0) { opts[i].scrollIntoView?.({ block: "nearest" }); realClick(opts[i]); await sleep(25); return texts[i]; }
+        if (seenOpts >= 2) {
+          el._dotPeekedOptions = [...new Set(texts.map(clean).filter((x) => x && !COMBO_PH.test(x) && !PH_RX.test(x)))].slice(0, 60);
+          return null;      // options are showing, none fits — cached for zero-reopen fallback
+        }
       }
     }
     return null;
@@ -818,19 +825,27 @@
           .filter((t) => t && t.length <= 40);
         const existingKeys = new Set(existingChips.map(keyOf));
         const added = [...existingChips];
+        let misses = 0;
         for (const skill of cleanList.slice(0, 12)) {
           if (existingKeys.has(keyOf(skill))) continue;
-          await setText(el, skill);
-          await sleep(160);
-          const sugg = [...(host?.querySelectorAll?.("li,[role=option],.sugg-item,.skill-suggestion") || [])].filter(visible)
-            .find((o) => keyOf(textOf(o)) === keyOf(skill));
-          if (sugg) { realClick(sugg); await sleep(80); added.push(skill); existingKeys.add(keyOf(skill)); }
+          el.focus?.();
+          nativeSet(el, skill);
+          el.dispatchEvent(new InputEvent("input", { bubbles: true, data: skill, inputType: "insertText" }));
+          fire(el, "change");
+          let sugg = null;
+          for (let p = 0; p < 3 && !sugg; p++) {
+            await sleep(18);
+            sugg = [...(host?.querySelectorAll?.("li,[role=option],.sugg-item,.skill-suggestion") || [])].filter(visible)
+              .find((o) => keyOf(textOf(o)) === keyOf(skill)) || null;
+          }
+          if (sugg) { realClick(sugg); await sleep(20); added.push(skill); existingKeys.add(keyOf(skill)); misses = 0; }
           else {
+            el.focus?.();
             el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter", keyCode: 13, which: 13 }));
             el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Enter", keyCode: 13, which: 13 }));
-            await sleep(80);
-            if (!el.value) { added.push(skill); existingKeys.add(keyOf(skill)); }
-            else { nativeSet(el, ""); fire(el, "input"); break; }
+            for (let p = 0; p < 8 && el.value; p++) await sleep(18);
+            if (!el.value) { added.push(skill); existingKeys.add(keyOf(skill)); misses = 0; }
+            else { nativeSet(el, ""); fire(el, "input"); misses++; if (misses >= 2) break; }
           }
         }
         return added.length ? [...new Set(added)].join(", ") : false;
@@ -891,8 +906,9 @@
   /** Custom dropdowns: Greenhouse react-select, Workday button listboxes, LinkedIn/Lever typeaheads, Ashby comboboxes.
       Open it and pick from the full list first; only type to filter when nothing fits (long or search-as-you-type lists). */
   async function setCombo(el, want, kind) {
-    const isButton = el.tagName === "BUTTON";
-    const before = el.value;
+    const isInput = el.tagName === "INPUT" || el.tagName === "TEXTAREA";
+    const before = isInput ? el.value : "";
+    delete el._dotPeekedOptions;
     const lyteButton = el.closest("lyte-dropdown")?.querySelector("lyte-drop-button");
     const zohoAutoInput = el.tagName !== "INPUT" ? el.closest("crux-text-component,.crc-form-autocomplete")?.querySelector("input[type=text]:not([disabled]):not([readonly])") : null;
     if (zohoAutoInput && visible(zohoAutoInput)) {
@@ -902,28 +918,28 @@
     const trigger = lyteButton || el;
     trigger.scrollIntoView?.({ block: "nearest" });
     realClick(trigger);
-    let got = await pickFrom(el, want, kind, 6);
-    if (got == null && lyteButton && !comboOptions(el).length) {
+    let got = await pickFrom(el, want, kind, 14);
+    if (got == null && lyteButton && !comboOptions(el).length && !el._dotPeekedOptions?.length) {
       // Zoho Lyte can swallow the first click to dismiss an earlier menu; click once more if no options opened.
       realClick(lyteButton);
-      got = await pickFrom(el, want, kind, 6);
+      got = await pickFrom(el, want, kind, 14);
     }
-    if (got == null && !isButton) {
+    if (got == null && isInput) {
       const typed = /^(yes|no)$/i.test(String(want)) || kind === "race" || kind === "veteran" || kind === "disability" ? "" : String(want).split(",")[0];
       if (typed) {
         nativeSet(el, typed); el.dispatchEvent(new InputEvent("input", { bubbles: true, data: typed, inputType: "insertText" })); el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" }));
-        got = await pickFrom(el, want, kind, 20);
+        got = await pickFrom(el, want, kind, 35);
       }
     }
     if (got != null) return got;
     el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
     if (lyteButton) {
-      await sleep(40);
-      if (comboOptions(el).length) { realClick(lyteButton); await sleep(40); }
+      await sleep(20);
+      if (comboOptions(el).length) { realClick(lyteButton); await sleep(20); }
       el.ownerDocument.body?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
       el.ownerDocument.body?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     }
-    if (!isButton && el.value !== before) { nativeSet(el, before || ""); el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" })); }   // don't leave our search text behind
+    if (isInput && el.value !== before) { nativeSet(el, before || ""); el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" })); }   // don't leave our search text behind
     el.blur?.();
     return false;
   }
@@ -955,25 +971,25 @@
     }
     return false;
   }
-  /** Read a custom dropdown's choices without choosing (so the AI can pick one): open, read options, close cleanly. */
+  /** Read a custom dropdown's choices without choosing (so the AI can pick one): reuse cached options if already peeked, else open, read, close. */
   async function peekOptions(el) {
+    if (el._dotPeekedOptions?.length) return el._dotPeekedOptions.slice(0, 60);
     const doc = el.ownerDocument;
     const lyteButton = el.closest?.("lyte-dropdown")?.querySelector("lyte-drop-button");
     const trigger = lyteButton || el;
     trigger.scrollIntoView?.({ block: "nearest" });
-    if (lyteButton) await sleep(120);
     realClick(trigger);
     let texts = [];
-    for (let t = 0; t < 10 && !texts.length; t++) {
-      await sleep(110);
-      if (t === 4 && lyteButton && !comboOptions(el).length) realClick(lyteButton);
+    for (let t = 0; t < 16 && !texts.length; t++) {
+      await sleep(t === 0 ? 20 : 25);
+      if (t === 6 && lyteButton && !comboOptions(el).length) realClick(lyteButton);
       const opts = comboOptions(el);
       if (opts.length) texts = opts.map(textOf).map(clean).filter((x) => x && !COMBO_PH.test(x) && !PH_RX.test(x));
     }
     el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
-    await sleep(50);
+    await sleep(20);
     if (lyteButton) {
-      if (comboOptions(el).length) { realClick(lyteButton); await sleep(40); }
+      if (comboOptions(el).length) { realClick(lyteButton); await sleep(20); }
       doc.body?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
       doc.body?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     } else {
@@ -981,7 +997,9 @@
       if (still && visible(still) && (el.tagName === "BUTTON" || el.getAttribute("role") === "listbox")) realClick(el);
     }
     el.blur?.();
-    return [...new Set(texts)].slice(0, 60);
+    const unique = [...new Set(texts)].slice(0, 60);
+    if (unique.length) el._dotPeekedOptions = unique;
+    return unique;
   }
   async function setFile(el, file) {
     const dt = new DataTransfer(); dt.items.add(file);
@@ -1543,12 +1561,15 @@
         let clicked = 0;
         for (let i = 0; i < count; i++) {
           if (!btn.isConnected || btn.disabled) break;
-          btn.scrollIntoView?.({ block: "nearest" });
+          const beforeCount = sec.querySelectorAll("input:not([type=hidden]),textarea,select").length;
           btn.click();
           clicked++;
-          await sleep(260);
+          for (let p = 0; p < 12; p++) {
+            await sleep(20);
+            if (sec.querySelectorAll("input:not([type=hidden]),textarea,select").length > beforeCount) break;
+          }
         }
-        if (clicked) { await sleep(350); return clicked; }
+        if (clicked) { await sleep(30); return clicked; }
       }
       return 0;
     };
