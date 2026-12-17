@@ -153,6 +153,19 @@
       for (const it of fastItems) await applyOne(it);
       // Phase 2 (~250ms): comboboxes (captures unmatched picklist options on the spot with zero re-opening)
       for (const it of comboItems) await applyOne(it);
+      // Clobber guard: picking a dropdown suggestion can make the site rewrite other boxes
+      // (Zoho's City picker overwrote Street with "Nayagaon"). Restore any text we set that the page changed.
+      if (comboItems.length) {
+        for (const it of fastItems) {
+          const el = it.field.el; const mine = S.setBy.get(el);
+          if (mine === undefined || isTouched(it.field) || !/^(text|textarea|number)$/.test(it.field.kind)) continue;
+          if (String(el.value ?? "") !== String(mine)) {
+            const prev = el.value;
+            await applyOne(it);
+            if (it.ui === "filled" || it.ui === "corrected") it.note = `Restored after the site changed it to “${String(prev).slice(0, 40)}”`;
+          }
+        }
+      }
 
       // Attach pre-warmed resume immediately
       if (resumeItems.length) {
