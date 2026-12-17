@@ -232,7 +232,7 @@ export async function runCloudEmailTriage(opts: {
         await sql.begin(async (tx) => {
           const [updated] = await tx`
             update ${sql(schemaName)}.emails set
-              job_id = coalesce(job_id, ${linkedJobId}::uuid),
+              job_id = case when ${v.category} = 'noise' then null else coalesce(job_id, ${linkedJobId}::uuid) end,
               category = ${v.category},
               summary = ${v.summary || null},
               due_text = ${v.due},

@@ -44,13 +44,21 @@ export function matchJob(sender: string, subject: string, body: string, companie
     return { id: c.id, weight: n.length < 3 ? 0 : key.length >= 4 && domain.includes(key) ? 100 + key.length : hay.includes(" " + n + " ") ? n.length : 0 };
   }).filter((x) => x.weight).sort((a, b) => b.weight - a.weight);
   const c = candidates[0] && candidates[0].weight !== candidates[1]?.weight ? candidates[0] : undefined;
+  // How strong the company match is: its own sending domain, its name in the subject, or only a mention in the body.
+  const local = sender.split("@")[0] ?? "";
+  const ownDomain = Boolean(c && c.weight >= 100) && !SHARED_DOMAIN.test(sender.split("@").at(-1) ?? "") && !/no-?reply|do-?not-?reply|mailer-daemon/i.test(local);
+  const coName = c ? normCompany(companies.find((x) => x.id === c.id)?.name ?? "") : "";
+  const inSubject = Boolean(coName.length >= 3 && (" " + normCompany(subject) + " ").includes(" " + coName + " "));
   const possible = jobs.filter((j) => j.companyId === c?.id);
   const byId = jobs.filter((j) => j.externalId && /^\d{5,}$/.test(j.externalId) &&
     new RegExp(`(?:jobs/view/(?:[a-z0-9-]*-)?|[?&](?:jobId|currentJobId)=)${j.externalId}(?!\\d)`, "i").test(subject + " " + body + " " + html));
   const byTitle = possible.filter((j) => { const t = normCompany(j.title); return t.length >= 8 && hay.includes(" " + t + " "); });
   const exact = byId.length === 1 ? byId[0] : byTitle.length === 1 ? byTitle[0] : undefined;
-  return { kind, jobId: (exact ?? (possible.length === 1 ? possible[0] : undefined))?.id ?? null, exact: Boolean(exact) };
+  return { kind, jobId: (exact ?? (possible.length === 1 ? possible[0] : undefined))?.id ?? null, exact: Boolean(exact), strong: ownDomain || inSubject || byId.length === 1 };
 }
+
+/** Mail providers and big platforms whose domain says nothing about which employer an email is from. */
+const SHARED_DOMAIN = /(^|\.)(google\.com|googlemail\.com|gmail\.com|microsoft\.com|outlook\.com|office365\.com|apple\.com|amazonses\.com|linkedin\.com|indeed\.com|naukri\.com)$/i;
 
 export function identify(sender: string, subject: string, body: string, companies: Company[], jobs: Follow[], html = "") {
   // An automated sender or a neutral subject can still carry a real assessment or invitation.

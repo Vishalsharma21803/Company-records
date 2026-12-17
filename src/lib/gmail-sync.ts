@@ -1,7 +1,7 @@
 import { ImapFlow, type FetchMessageObject } from "imapflow";
 import PostalMime from "postal-mime";
 import { sql } from "./db";
-import { matchJob, mailStage, triage } from "./gmail-rules";
+import { identify, matchJob, mailStage, triage } from "./gmail-rules";
 
 const MAX_SOURCE = 2_000_000;   // bytes read per message: enough for the full text/HTML of almost any job email
 const MAX_HTML = 400_000, MAX_TEXT = 100_000;
@@ -88,7 +88,11 @@ export async function syncGmail(opts: { days?: number; batchLimit?: number } = {
           const subject = (m.envelope?.subject ?? msg.subject).slice(0, 500);
           const sender = (m.envelope?.from?.[0]?.address ?? msg.fromAddr).slice(0, 320);
           // Enrichment only — never drops any INBOX email. Every message goes to dot's AI (or cloud fallback).
-          const link = matchJob(sender, subject, msg.flat, companies, jobs, msg.html || "");
+          const guess = matchJob(sender, subject, msg.flat, companies, jobs, msg.html || "");
+          // Link to a job only on solid evidence (job mail, the company's own domain, its name in the subject, or the job ID),
+          // so a Google Account notice never lands on the Google job. Unlinked emails are still saved; dot links them by company name.
+          const solid = guess.strong || Boolean(identify(sender, subject, msg.flat, companies, jobs, msg.html || ""));
+          const link = solid ? guess : { ...guess, jobId: null, exact: false };
           const stamp = m.envelope?.date ? new Date(m.envelope.date) : null;
           const received = stamp && Number.isFinite(stamp.getTime()) ? stamp : null;
           await sql.begin(async (tx) => {

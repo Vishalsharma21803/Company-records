@@ -151,7 +151,7 @@ async function main() {
 
       await db.begin(async (tx) => {
         const [row] = await tx`update emails set
-            job_id=coalesce(job_id, ${linkedJobId}),
+            job_id=case when ${v.category}='noise' then null else coalesce(job_id, ${linkedJobId}) end,
             category=${v.category}, summary=${v.summary || null}, due_text=${v.due}, action_link=${v.link},
             kind=case when ${stageKind(v.kind)} <> 'other' then ${stageKind(v.kind)} else kind end,
             needs_review=case when ${v.category} in ('receipt','noise') then false else needs_review end,
