@@ -338,3 +338,100 @@ test("P11 Outreach clearly shows job title and Applied vs Not-applied status, an
   await expect(linkedIn(page, "Ben Verified").getByTestId("job-apply-status")).toHaveAttribute("data-applied", "true");
   await expect(linkedIn(page, "Riya Recruiter").getByTestId("job-apply-status")).toHaveAttribute("data-applied", "false");
 });
+
+test("P12 Send all emails (Email-only) deduplicates per job, guards unapplied jobs, sends in capture mode and updates the queue", async ({ page }) => {
+  const sql = db();
+  const createdJobIds: string[] = [];
+  try {
+    const [{ company_id }] = await sql`select company_id from jobs limit 1`;
+    const [jobA] = await sql`insert into jobs(company_id, title, stage, applied_at, url)
+      values (${company_id}, 'Bulk Test FE', 'applied', now(), 'https://jobs.example/bulk-fe') returning id`;
+    const [jobB] = await sql`insert into jobs(company_id, title, stage, applied_at, url)
+      values (${company_id}, 'Bulk Test BE', 'applied', now(), 'https://jobs.example/bulk-be') returning id`;
+    const [jobC] = await sql`insert into jobs(company_id, title, stage, url)
+      values (${company_id}, 'Bulk Test Draft', 'ready', 'https://jobs.example/bulk-draft') returning id`;
+    createdJobIds.push(jobA.id, jobB.id, jobC.id);
+
+    await sql`insert into referrals(job_id, kind, name, title, email, email_status, subject, message) values
+      (${jobA.id}, 'recruiter', 'Bulk Catchall', 'Recruiter', 'bulk-catchall@example.com', 'catch_all', 'Application for Bulk Test FE', 'Hi Bulk Catchall, applied for FE.'),
+      (${jobA.id}, 'hiring_manager', 'Bulk Verified One', 'EM', 'bulk-one@example.com', 'verified', 'Application for Bulk Test FE', 'Hi Bulk Verified One, applied for FE.'),
+      (${jobB.id}, 'recruiter', 'Bulk Verified Two', 'Recruiter', 'bulk-two@example.com', 'verified', 'Application for Bulk Test BE', 'Hi Bulk Verified Two, applied for BE.'),
+      (${jobC.id}, 'recruiter', 'Bulk Unapplied', 'Recruiter', 'bulk-unapplied@example.com', 'verified', 'Application for Bulk Test Draft', 'Hi Bulk Unapplied, interested in Draft.')`;
+
+    await login(page);
+    await page.goto("/outreach");
+
+    // 1. Filter by "Bulk" — button respects active filters and deduplicates same-job contacts (4 rows -> 3 unique jobs).
+    await page.getByLabel("Search outreach").fill("Bulk");
+    const sendAllBtn = page.getByTestId("send-all-emails");
+    await expect(sendAllBtn).toBeVisible();
+    await expect(sendAllBtn).toContainText("Send all emails (3)");
+
+    // 2. Never shown on LinkedIn (Email-only).
+    await page.getByRole("button", { name: "LinkedIn", exact: true }).click();
+    await expect(page.getByTestId("send-all-emails")).toHaveCount(0);
+    await page.getByRole("button", { name: "Email", exact: true }).click();
+    await expect(sendAllBtn).toContainText("Send all emails (3)");
+
+    // 3. Mobile viewport check: no horizontal overflow with the new button.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(sendAllBtn).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // 4. Open confirmation dialog: prefers verified over catch-all on Job A, notes skipped same-job, blocks until unapplied handled.
+    await sendAllBtn.click();
+    const dlg = page.getByTestId("send-all-dialog");
+    await expect(dlg).toBeVisible();
+    await expect(dlg.getByTestId("send-all-mode")).toContainText("Test mode");
+    await expect(dlg.getByTestId("send-all-skipped-note")).toContainText("1 skipped (one email per job per contact type)");
+    await expect(dlg.getByTestId("send-all-list")).toContainText("Bulk Verified One");
+    await expect(dlg.getByTestId("send-all-list")).toContainText("Bulk Verified Two");
+    await expect(dlg.getByTestId("send-all-list")).toContainText("Bulk Unapplied");
+    await expect(dlg.getByTestId("send-all-list")).not.toContainText("Bulk Catchall");
+
+    // Disabled while unapplied job is checked without confirmation; 1-click "Uncheck not-applied" enables sending the 2 applied ones.
+    await expect(dlg.getByTestId("send-all-now")).toBeDisabled();
+    await dlg.getByTestId("bulk-skip-not-applied").click();
+    await expect(dlg.getByTestId("send-all-now")).toBeEnabled();
+    await expect(dlg.getByTestId("send-all-now")).toContainText("Send all 2 emails");
+
+    // 5. Run batch in capture mode and verify progress + DB state.
+    await dlg.getByTestId("send-all-now").click();
+    await expect(dlg.getByTestId("send-all-done")).toBeVisible();
+    await expect(dlg.getByTestId("send-all-progress")).toContainText("Finished: 2 sent");
+    await expect(dlg.getByTestId("send-all-row").filter({ hasText: "Bulk Verified One" })).toHaveAttribute("data-status", "sent");
+    await expect(dlg.getByTestId("send-all-row").filter({ hasText: "Bulk Verified Two" })).toHaveAttribute("data-status", "sent");
+    await dlg.getByTestId("send-all-done").click();
+
+    const sentRows = await sql`select r.name, e.mode, e.status, e.attachment_filename
+      from outreach_emails e join referrals r on r.id = e.referral_id
+      where r.job_id = any(${createdJobIds}::uuid[]) order by r.name`;
+    expect(sentRows.map((r) => r.name)).toEqual(["Bulk Verified One", "Bulk Verified Two"]);
+    for (const row of sentRows) {
+      expect(row.mode).toBe("capture");
+      expect(row.status).toBe("sent");
+      expect(row.attachment_filename).toBeTruthy();
+    }
+    const [{ liveCount }] = await sql`select count(*)::int as "liveCount" from outreach_emails where mode = 'live'`;
+    expect(liveCount).toBe(0);
+
+    // 6. Queue updated: both sent contacts moved out of To send; only Bulk Catchall (blocked) and Bulk Unapplied remain.
+    await expect(page.getByTestId("outreach-item")).toHaveCount(2);
+    await expect(item(page, "Bulk Verified Two")).toHaveCount(0);
+    await expect(item(page, "Bulk Catchall").getByTestId("job-emailed")).toContainText("Already emailed Bulk Verified One");
+    await expect(item(page, "Bulk Catchall").getByTestId("send-email")).toHaveCount(0);
+    await expect(page.getByTestId("send-all-emails")).toContainText("Send all emails (1)");
+    await page.getByTestId("tab-waiting").click();
+    await expect(item(page, "Bulk Verified One")).toBeVisible();
+    await expect(item(page, "Bulk Verified Two")).toBeVisible();
+  } finally {
+    if (createdJobIds.length) {
+      await sql`delete from outreach_emails where job_id = any(${createdJobIds}::uuid[])`;
+      await sql`delete from referrals where job_id = any(${createdJobIds}::uuid[])`;
+      await sql`delete from events where job_id = any(${createdJobIds}::uuid[])`;
+      await sql`delete from jobs where id = any(${createdJobIds}::uuid[])`;
+    }
+    await sql.end();
+  }
+});

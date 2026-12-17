@@ -5,6 +5,7 @@ import type { LinkedInItem, QueueItem, QueueState } from "@/lib/outreach";
 import { isAppliedStage } from "@/lib/stages";
 import { Shell } from "./Shell";
 import { AddJobModal } from "./AddJobModal";
+import { SendAllEmailsDialog } from "./SendAllEmailsDialog";
 import { SendEmailDialog, type SendTarget } from "./SendEmailDialog";
 import { LinkedInOutreach } from "./LinkedInOutreach";
 import { LiveSendingSwitch } from "./LiveSendingSwitch";
@@ -33,6 +34,7 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [sending, setSending] = useState<SendTarget | null>(null);
+  const [sendingAll, setSendingAll] = useState(false);
   const [adding, setAdding] = useState(false);
   async function reload() { const r = await fetch("/api/outreach", { cache: "no-store" }); if (r.ok) setQ(await r.json()); }
   async function setStatus(ids: string[], status: string, msg: string) {
@@ -52,6 +54,52 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
   }), [q, tab, stage, search, prio]);
   const count = (t: QueueState | "send") => (t === "send" ? q.counts.to_send : q.counts[t]);
 
+  const bulkBatch = useMemo(() => {
+    const empty = { targets: [] as SendTarget[], skippedSameJob: 0, skippedMissingResume: 0, skippedEmptyMessage: 0 };
+    if (channel !== "email" || (tab !== "send" && tab !== "followup")) return empty;
+    const isConfirmed = (status: string | null) => ["verified", "published"].includes(String(status));
+    let skippedSameJob = 0;
+    let skippedMissingResume = 0;
+    let skippedEmptyMessage = 0;
+    const targets: SendTarget[] = [];
+
+    if (tab === "send") {
+      const candidates = shown
+        .filter((i) => !!i.primary.email && i.state === "to_send" && !i.primary.job_emailed_by)
+        .map((item, idx) => ({ item, idx }))
+        .sort((a, b) => Number(isConfirmed(b.item.primary.email_status)) - Number(isConfirmed(a.item.primary.email_status)) || a.idx - b.idx)
+        .map((x) => x.item);
+      const seenJobKind = new Set<string>();
+      for (const i of candidates) {
+        const p = i.primary;
+        if (!(p.message || "").trim()) { skippedEmptyMessage++; continue; }
+        if (!p.resume_filename) { skippedMissingResume++; continue; }
+        const jk = `${p.job_id}|${i.kind === "referral" ? "ref" : "hire"}`;
+        if (seenJobKind.has(jk)) { skippedSameJob++; continue; }
+        seenJobKind.add(jk);
+        targets.push({
+          referral_id: p.id, kind: "first", name: p.name, email: p.email!, email_status: p.email_status,
+          subject: p.subject || `Application for ${p.job_title} – Vishal Sharma`, body: p.message || "",
+          attachment: p.resume_filename, company: p.company, job_title: p.job_title,
+          job_stage: p.stage, applied_at: p.applied_at, job_url: p.job_url,
+        });
+      }
+    } else {
+      for (const i of shown) {
+        const p = i.primary;
+        if (!p.email || i.state !== "followup" || !p.first_email_at) continue;
+        if (!p.resume_filename) { skippedMissingResume++; continue; }
+        targets.push({
+          referral_id: p.id, kind: "followup", name: p.name, email: p.email, email_status: p.email_status,
+          subject: `Re: ${p.subject || `Application for ${p.job_title}`}`, body: followupBody(i, resumeLink),
+          attachment: p.resume_filename, company: p.company, job_title: p.job_title,
+          job_stage: p.stage, applied_at: p.applied_at, job_url: p.job_url,
+        });
+      }
+    }
+    return { targets, skippedSameJob, skippedMissingResume, skippedEmptyMessage };
+  }, [channel, tab, shown, resumeLink]);
+
   return (
     <Shell onAdd={() => setAdding(true)} slackThread={slackThread}>
       <div className="space-y-4" data-testid="outreach-page">
@@ -69,13 +117,28 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
           <Button size="sm" variant={channel === "linkedin" ? "primary" : "ghost"} aria-pressed={channel === "linkedin"} onClick={() => setChannel("linkedin")}><UsersRound className="size-4" />LinkedIn</Button>
         </div>
         {channel === "linkedin" ? <LinkedInOutreach items={q.linkedin} reload={reload} /> : <section aria-label="Email outreach" className="space-y-4">
-        <div role="tablist" aria-label="Email queue" className="flex gap-1 overflow-x-auto scrollbar-thin">
-          {TABS.map(([k, l]) => (
-            <button key={k} role="tab" aria-selected={tab === k} data-testid={`tab-${k}`} onClick={() => { setTab(k); setOpen(null); }}
-              className={cx("shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium", tab === k ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100")}>
-              {l} <span className="tabular-nums opacity-80">{count(k)}</span>
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div role="tablist" aria-label="Email queue" className="flex min-w-0 gap-1 overflow-x-auto scrollbar-thin">
+            {TABS.map(([k, l]) => (
+              <button key={k} role="tab" aria-selected={tab === k} data-testid={`tab-${k}`} onClick={() => { setTab(k); setOpen(null); }}
+                className={cx("shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium", tab === k ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100")}>
+                {l} <span className="tabular-nums opacity-80">{count(k)}</span>
+              </button>
+            ))}
+          </div>
+          {(tab === "send" || tab === "followup") && bulkBatch.targets.length > 0 && (
+            <Button
+              size="sm"
+              variant="primary"
+              data-testid="send-all-emails"
+              disabled={q.sent_today >= q.cap}
+              title={q.sent_today >= q.cap ? `Daily limit reached (${q.cap}/day)` : undefined}
+              onClick={() => setSendingAll(true)}
+            >
+              <Send className="size-3.5" />
+              {tab === "followup" ? `Send all follow-ups (${bulkBatch.targets.length})` : `Send all emails (${bulkBatch.targets.length})`}
+            </Button>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <label className="relative min-w-48 flex-1"><Search className="absolute left-2.5 top-2.5 size-4 text-slate-400" />
@@ -166,6 +229,21 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
         </section>}
       </div>
       {sending && <SendEmailDialog target={sending} mode={q.mode} sentToday={q.sent_today} cap={q.cap} onClose={() => setSending(null)} onSent={() => reload()} />}
+      {sendingAll && (
+        <SendAllEmailsDialog
+          targets={bulkBatch.targets}
+          skippedSameJob={bulkBatch.skippedSameJob}
+          skippedMissingResume={bulkBatch.skippedMissingResume}
+          skippedEmptyMessage={bulkBatch.skippedEmptyMessage}
+          kind={tab === "followup" ? "followup" : "first"}
+          mode={q.mode}
+          liveOffOnProd={!q.live_switch && q.live_blocker === null}
+          sentToday={q.sent_today}
+          cap={q.cap}
+          onClose={() => setSendingAll(false)}
+          onDone={() => reload()}
+        />
+      )}
       {adding && <AddJobModal onClose={() => setAdding(false)} onAdded={() => setAdding(false)} />}
     </Shell>
   );
