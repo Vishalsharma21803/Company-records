@@ -289,3 +289,139 @@ test("Page context extraction detects Indeed SmartApply, Workday, iCIMS, and JSO
   expect(wdCtx.jobTitle).toBe("Software Engineer I");
   expect(wdCtx.reqId).toBe("7654321");
 });
+
+test("Zoho Recruit deep crux-* / crc-form-row / crc-form-tabularrow DOM resolves every label and fills cleanly", async ({ page }) => {
+  await page.route("https://pitchcatalyst.zohorecruit.in/jobs/Careers/98597000000317007/Node-JS-Developer", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html><head><title>Pitch Catalyst - Node.JS Developer</title></head><body>
+      <form class="crc-form-container">
+        <div class="crc-form-sec">
+          <div class="crc-form-row crc-rec-form_98597000000003165">
+            <label class="crm-from-label">First Name</label>
+            <div class="crc-form-field">
+              <crux-text-component cx-prop-label="First Name">
+                <div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="rec-form_98597000000003165"></div></lyte-input></div>
+              </crux-text-component>
+            </div>
+          </div>
+          <div class="crc-form-row crc-rec-form_98597000000003167">
+            <label class="crm-from-label">Last Name</label>
+            <div class="crc-form-field">
+              <crux-text-component cx-prop-label="Last Name">
+                <div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="rec-form_98597000000003167"></div></lyte-input></div>
+              </crux-text-component>
+            </div>
+          </div>
+          <div class="crc-form-row crc-rec-form_98597000000003169">
+            <label class="crm-from-label">Email</label>
+            <div class="crc-form-field">
+              <crux-email-component cx-prop-label="Email">
+                <div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="rec-form_98597000000003169"></div></lyte-input></div>
+              </crux-email-component>
+            </div>
+          </div>
+          <div class="crc-form-row crc-rec-form_98597000000003171">
+            <label class="crm-from-label">Mobile</label>
+            <div class="crc-form-field">
+              <crux-phone-component cx-prop-label="Mobile">
+                <div class="cxElementValue">
+                  <lyte-dropdown><lyte-drop-button role="combobox" aria-controls="cc-list">(+91)</lyte-drop-button></lyte-dropdown>
+                  <lyte-input><div class="lyteField"><input type="text" name="rec-form_98597000000003171"></div></lyte-input>
+                </div>
+              </crux-phone-component>
+            </div>
+          </div>
+          <div class="crc-form-row crc-rec-form_98597000000003177">
+            <label class="crm-from-label">City</label>
+            <div class="crc-form-field crc-form-autocomplete">
+              <crux-text-component cx-prop-label="City">
+                <div class="cxElementValue"><div role="combobox"><input id="inputId" type="text"></div></div>
+              </crux-text-component>
+            </div>
+          </div>
+          <div class="crc-form-row crc-rec-form_98597000000003191">
+            <label class="crm-from-label">Expected Salary</label>
+            <div class="crc-form-field">
+              <crux-number-component cx-prop-label="Expected Salary">
+                <div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" maxlength="16" name="rec-form_98597000000003191"></div></lyte-input></div>
+              </crux-number-component>
+            </div>
+          </div>
+          <div class="crc-form-row crc-rec-form_98597000000003193">
+            <label class="crm-from-label">Current Salary</label>
+            <div class="crc-form-field">
+              <crux-number-component cx-prop-label="Current Salary">
+                <div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" maxlength="16" name="rec-form_98597000000003193"></div></lyte-input></div>
+              </crux-number-component>
+            </div>
+          </div>
+          <div class="crc-form-row crc-rec-form_98597000000316001">
+            <label class="crm-from-label">When can you join?</label>
+            <div class="crc-form-field">
+              <crux-textarea-component cx-prop-label="When can you join?">
+                <div class="cxElementValue"><lyte-input><div class="lyteField"><textarea name="rec-form_98597000000316001"></textarea></div></lyte-input></div>
+              </crux-textarea-component>
+            </div>
+          </div>
+          <div class="crc-form-row crc-rec-form_98597000000316002">
+            <label class="crm-from-label">This is an onsite job in New Delhi are you ok with that ?</label>
+            <div class="crc-form-field">
+              <crux-text-component cx-prop-label="This is an onsite job in New Delhi are you ok with that ?">
+                <div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="rec-form_98597000000316002" required></div></lyte-input></div>
+              </crux-text-component>
+            </div>
+          </div>
+        </div>
+        <div class="crc-form-sec Educational_Details">
+          <div class="crc-form-tabularrow">
+            <label class="crm-from-label">Institute / School</label>
+            <crux-text-component cx-prop-label="Institute / School"><div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="98597000000269524_1"></div></lyte-input></div></crux-text-component>
+          </div>
+          <div class="crc-form-tabularrow">
+            <label class="crm-from-label">Major / Department</label>
+            <crux-text-component cx-prop-label="Major / Department"><div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="98597000000269525_1"></div></lyte-input></div></crux-text-component>
+          </div>
+          <div class="crc-form-tabularrow">
+            <label class="crm-from-label">Degree</label>
+            <crux-text-component cx-prop-label="Degree"><div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="98597000000269526_1"></div></lyte-input></div></crux-text-component>
+          </div>
+        </div>
+        <div class="crc-form-sec Experience_Details">
+          <div class="crc-form-tabularrow">
+            <label class="crm-from-label">Occupation / Title</label>
+            <crux-text-component cx-prop-label="Occupation / Title"><div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="98597000000269534_1"></div></lyte-input></div></crux-text-component>
+          </div>
+          <div class="crc-form-tabularrow">
+            <label class="crm-from-label">Company</label>
+            <crux-text-component cx-prop-label="Company"><div class="cxElementValue"><lyte-input><div class="lyteField"><input type="text" name="98597000000269535_1"></div></lyte-input></div></crux-text-component>
+          </div>
+          <div class="crc-form-tabularrow">
+            <label class="crm-from-label">Summary</label>
+            <crux-textarea-component cx-prop-label="Summary"><div class="cxElementValue"><lyte-input><div class="lyteField"><textarea name="98597000000269536_1"></textarea></div></lyte-input></div></crux-textarea-component>
+          </div>
+        </div>
+      </form></body></html>`,
+    }),
+  );
+  await page.goto("https://pitchcatalyst.zohorecruit.in/jobs/Careers/98597000000317007/Node-JS-Developer");
+  await startExtension(page);
+
+  await expect(page.locator('input[name="rec-form_98597000000003165"]')).toHaveValue("Vishal");
+  await expect(page.locator('input[name="rec-form_98597000000003167"]')).toHaveValue("Sharma");
+  await expect(page.locator('input[name="rec-form_98597000000003169"]')).toHaveValue("vishal.sharma@sifars.com");
+  await expect(page.locator('input[name="rec-form_98597000000003171"]')).toHaveValue("9876543210");
+  await expect(page.locator("#inputId")).toHaveValue("Ludhiana");
+  // Bare numeric digits for maxlength="16" Zoho number inputs (never truncated currency strings)
+  await expect(page.locator('input[name="rec-form_98597000000003191"]')).toHaveValue("600000");
+  await expect(page.locator('input[name="rec-form_98597000000003193"]')).toHaveValue("0");
+  await expect(page.locator('textarea[name="rec-form_98597000000316001"]')).toHaveValue("Within 30 days of offer");
+  await expect(page.locator('input[name="rec-form_98597000000316002"]')).toHaveValue(/Test answer: This is an onsite job in New Delhi/);
+  // Repeating Education & Experience subforms
+  await expect(page.locator('input[name="98597000000269524_1"]')).toHaveValue("Lovely Professional University");
+  await expect(page.locator('input[name="98597000000269526_1"]')).toHaveValue("B.Tech in Computer Science and Engineering");
+  await expect(page.locator('input[name="98597000000269534_1"]')).toHaveValue("Software Engineer Intern");
+  await expect(page.locator('input[name="98597000000269535_1"]')).toHaveValue("Sifars");
+  // Zero "(question unclear)" rows
+  await expect(page.locator("#dot-apply-panel-host .row").filter({ hasText: "(question unclear)" })).toHaveCount(0);
+});

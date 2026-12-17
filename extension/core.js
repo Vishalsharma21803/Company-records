@@ -44,9 +44,9 @@
     if (el.querySelector && el.querySelector(`input,select,textarea,button,${ICON_NOISE_SEL}`)) return clean(visibleText(el, true));
     return clean(textOf(el));
   }
-  const OPAQUE_RX = /^(?:(?:rec[\s_-]?form|field|input|control|question|item|text(?:area)?|select|box|col|row|el|elem|id|uid|ctrl|answer|q|f)[\s_#-]*\d+(?:[\s_-]+\d+)*|[0-9a-f]{8}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{12}|\d{4,}|[a-z]{1,4}[\s_-]?\d{6,}|inputid|fieldid|untitled|insert|search|login|log in|sign in|username|user id|suffix|name suffix|select|choose|select an option|no selection|none|n\/a|other)$/i;
+  const OPAQUE_RX = /^(?:(?:rec[\s_-]?form|field|input|control|question|item|text(?:area)?|select|box|col|row|el|elem|id|uid|ctrl|answer|q|f)[\s_#-]*\d+(?:[\s_-]+\d+)*|[0-9a-f]{8}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{12}|\d{4,}(?:\s+\d+)?|[a-z]{1,4}[\s_-]?\d{6,}|input\s*id|field\s*id|untitled|insert|search|login|log in|sign in|username|user id|suffix|name suffix|select|choose|select an option|no selection|none|n\/a|other)$/i;
   const BANNER_RX = /fields marked\s*\*?\s*are required|required fields are marked|find your dream job|^\s*apply:\s+.{15,}|^\s*apply now\b/i;
-  const GENERIC_PH_RX = /^(select|choose|please select|no selection|select an option|--|enter\b|type here|write here|type your|enter your|input\b|search\b|insert\b|mm\/dd\/yyyy|dd\/mm\/yyyy|yyyy-mm-dd|e\.?g\.?)/i;
+  const GENERIC_PH_RX = /^(select|choose|please select|no selection|select an option|--|enter\b|type here|write here|type your|enter your|start typing|input\b|search\b|insert\b|mm\/dd\/yyyy|dd\/mm\/yyyy|yyyy-mm-dd|e\.?g\.?)/i;
   const isOpaqueLabel = (s) => {
     const t = clean(s);
     if (!t || t.length < 2) return true;
@@ -116,8 +116,9 @@
     const msgs = [...drawer.querySelectorAll(".botMsg, [class*='botItem'] [class*='msg']")]; return msgs.length ? textOf(msgs[msgs.length - 1]) : "";
   }
   const FIELD_CONTROL_SEL = "input:not([type=hidden]):not([type=radio]):not([type=checkbox]):not([type=submit]):not([type=button]), select, textarea, [contenteditable='true']";
-  const SINGLE_FIELD_WRAPPER = "[class*='rec-form-field'],[class*='rec-form-row'],[class*='crc-form'],[class*='cw-field'],[class*='cw-row'],[class*='form-field'],[class*='form-group'],[class*='field-wrapper'],[class*='input-group'],[class*='question-row'],[role='listitem'],lyte-input,lyte-textarea,lyte-dropdown,oj-input-text,oj-text-area,oj-select-one,oj-select-single";
-  const STOP_BOUNDARY = "form,section,main,article,body,fieldset";
+  const ROW_CONTAINER_SEL = ".crc-form-row:not(.crc-form-sec),.crc-form-tabularrow,[class*='rec-form-field'],[class*='rec-form-row'],[class*='cw-field'],[class*='cw-row'],[class*='form-field'],[class*='form-group'],[class*='field-wrapper'],[class*='input-group'],[class*='question-row'],[role='listitem'],oj-input-text,oj-text-area,oj-select-one,oj-select-single";
+  const STOP_BOUNDARY = "form,section,main,article,body,fieldset,.wbf-doublewrapper,.tabular-main-div,.crc-form-sec";
+  const ROW_LABEL_SEL = ":scope > label,:scope > .crm-from-label,:scope > [class*='label']:not(input):not(select):not(textarea),label.crm-from-label,label,[data-field-label],lyte-label,oj-label,[role='heading'],[class*='label']:not(input):not(select):not(textarea),[class*='question'],[class*='field-title'],[class*='title']:not(h1)";
   function usableLabel(raw) {
     const t = stripTrailingWidgetNoise(raw);
     if (!t || t.length < 2) return "";
@@ -153,16 +154,31 @@
       return best ? best.t : "";
     } catch { return ""; }
   }
+  function isLabelForOther(cand, el, doc) {
+    if (!cand?.matches?.("label[for]")) return false;
+    const f = cand.getAttribute("for");
+    if (!f || f === el.id) return false;
+    const target = doc.getElementById?.(f);
+    return Boolean(target && target !== el && !target.contains(el) && !el.contains(target));
+  }
   function labelInfo(el, doc = document, individualChoice = false) {
     const chat = chatQuestion(el);
     if (chat) return { label: clean(chat).slice(0, 400), source: "chat" };
+    // Zoho Recruit subform duration dropdowns expose exact role in aria-controls: cxdby-<id>_<row>_from_month
+    const zohoDur = String(el.getAttribute?.("aria-controls") || "").match(/^cxdby-\d+_\d+_(from|to)_(month|year)$/i);
+    if (zohoDur) {
+      const cap = (w) => w[0].toUpperCase() + w.slice(1).toLowerCase();
+      return { label: `${cap(zohoDur[1])} ${cap(zohoDur[2])}`, source: "explicit" };
+    }
     const rn = el.getRootNode?.(); if (rn && rn !== doc && rn.getElementById) doc = rn;   // inputs inside open shadow roots
     const tries = [];
     const lb = el.getAttribute("aria-labelledby"); if (lb) tries.push(byIds(lb, doc));
     if (el.id) { try { const l = doc.querySelector(`label[for="${CSS.escape(el.id)}"]`); if (l) tries.push(labelTextOf(l)); } catch { /* bad id */ } }
     const wrap = el.closest("label"); if (wrap) tries.push(labelTextOf(wrap));
     if (el.getAttribute("aria-label")) tries.push(el.getAttribute("aria-label"));
-    // Custom web components (Zoho Lyte, Oracle JET, etc.) often store the field label on the host attribute
+    // Zoho Recruit (crux-*, rec-*-component) stores the exact field label in cx-prop-label; Oracle JET / Lyte use lt-prop-label / label-hint
+    const zohoHost = el.closest("[cx-prop-label]");
+    if (zohoHost) tries.push(zohoHost.getAttribute("cx-prop-label"));
     const customHost = el.closest("lyte-input,lyte-textarea,lyte-dropdown,oj-input-text,oj-text-area,oj-select-one,oj-select-single");
     for (const a of ["lt-prop-label", "label-hint", "data-label", "data-field-label"]) {
       const v = el.getAttribute(a) || customHost?.getAttribute(a);
@@ -172,7 +188,7 @@
     const explicit = tries.map(usableLabel).find(Boolean);
     if (explicit) return { label: explicit, source: "explicit" };
 
-    // Container-owned label BEFORE blind sibling climbing (fixes Zoho Recruit, Oracle JET, Google Forms, Bootstrap/Tailwind rows)
+    // Table cell label (left sibling th/td in same tr)
     const td = el.closest("td");
     const tr = td?.closest("tr");
     if (tr && td) {
@@ -185,39 +201,40 @@
         prevCell = prevCell.previousElementSibling;
       }
     }
-    const wrapper = el.closest(SINGLE_FIELD_WRAPPER);
-    if (wrapper) {
-      const nonChoiceCount = wrapper.querySelectorAll(FIELD_CONTROL_SEL).length;
-      const choiceGroups = new Set([...wrapper.querySelectorAll("input[type=radio],input[type=checkbox]")].map((x) => `${x.type}:${x.name || x.id}`));
-      const totalFields = nonChoiceCount + choiceGroups.size;
-      const isKnownRow = wrapper.matches("[class*='rec-form-field'],[class*='rec-form-row'],[class*='crc-form'],[class*='cw-field'],[class*='cw-row'],[role='listitem'],lyte-input,lyte-textarea,lyte-dropdown,oj-input-text,oj-text-area,oj-select-one,oj-select-single");
-      if (totalFields <= 1 || (isKnownRow && nonChoiceCount <= 1 && choiceGroups.size <= 1)) {
-        const owned = [...wrapper.querySelectorAll("label,[data-field-label],lyte-label,oj-label,[role='heading'],[class*='label']:not(input):not(select):not(textarea),[class*='question'],[class*='field-title'],[class*='title']:not(h1)")]
-          .find((cand) => !cand.contains(el) && !el.contains(cand) && !cand.querySelector("input,select,textarea"));
-        if (owned) {
-          const t = usableLabel(labelTextOf(owned));
-          if (t && !isOpaqueLabel(t)) return { label: t, source: "container" };
-        }
-      }
-    }
 
-    // Tight preceding sibling (never climb past a form/section boundary or steal another input's label)
+    // Climb up through nested web components (up to 8 levels, e.g. input -> lyteField -> lyte-input -> cxElementValue -> crux-* -> crc-form-field -> crc-form-row)
+    // checking container-owned labels and preceding siblings at each level while respecting multi-field boundaries.
     let n = el, hops = 0;
-    while (n && hops < 4) {
+    while (n && hops < 8) {
       const parent = n.parentElement;
       if (!parent || parent.matches("body,main")) break;
-      const multiFieldParent = parent.matches(STOP_BOUNDARY) || parent.querySelectorAll(FIELD_CONTROL_SEL).length > 1;
+      const isZohoRow = parent.matches(".crc-form-row:not(.crc-form-sec),.crc-form-tabularrow");
+      const isRowContainer = isZohoRow || parent.matches(ROW_CONTAINER_SEL);
+      if (isRowContainer) {
+        const nonChoiceCount = parent.querySelectorAll(FIELD_CONTROL_SEL).length;
+        const choiceGroups = new Set([...parent.querySelectorAll("input[type=radio],input[type=checkbox]")].map((x) => `${x.type}:${x.name || x.id}`));
+        const totalFields = nonChoiceCount + choiceGroups.size;
+        if (isZohoRow || totalFields <= 1) {
+          const owned = [...parent.querySelectorAll(ROW_LABEL_SEL)]
+            .find((cand) => !cand.contains(el) && !el.contains(cand) && !cand.querySelector("input,select,textarea") && !isLabelForOther(cand, el, doc));
+          if (owned) {
+            const t = usableLabel(labelTextOf(owned));
+            if (t && !isOpaqueLabel(t)) return { label: t, source: "container" };
+          }
+        }
+      }
+      const multiFieldParent = !isZohoRow && (parent.matches(STOP_BOUNDARY) || parent.querySelectorAll(FIELD_CONTROL_SEL).length > 1);
       let sib = n.previousElementSibling, k = 0;
-      while (sib && k < 3) {
+      while (sib && k < 4) {
+        if (sib.tagName === "TEMPLATE" || sib.tagName === "SCRIPT" || sib.tagName === "STYLE") { sib = sib.previousElementSibling; continue; }
         if (sib.matches?.("input,select,textarea,[role=combobox]") || sib.querySelector?.("input,select,textarea,[role=combobox]")) break;   // never reach past another field
-        const ownedByOther = sib.matches?.("label[for]") && sib.getAttribute("for") && sib.getAttribute("for") !== el.id;
-        if (!ownedByOther && !sib.matches?.("h1")) {
+        if (!isLabelForOther(sib, el, doc) && !sib.matches?.("h1")) {
           const t = usableLabel(labelTextOf(sib));
           if (t && t.length < 320 && !isOpaqueLabel(t)) return { label: t, source: "sibling" };
         }
         sib = sib.previousElementSibling; k++;
       }
-      if (multiFieldParent) break;
+      if (multiFieldParent || isZohoRow) break;
       n = parent; hops++;
     }
 
@@ -261,6 +278,7 @@
       const tag = el.tagName.toLowerCase(); const type = (el.getAttribute("type") || "").toLowerCase();
       if (tag === "input" && SKIP_TYPES.test(type)) continue;
       if (el.getAttribute("role") === "searchbox") continue;
+      if (el.closest("lyte-search, lyte-drop-box, .lyteSearchInput")) continue;
       if (rootIsBody && el.closest("header, nav, [role='banner'], [role='navigation'], [role='search']")) continue;
       if (el.disabled || el.readOnly && type !== "file" && el.getAttribute("role") !== "combobox") continue;
       if (/search|captcha|g-recaptcha|newsletter|coupon/i.test(`${el.name} ${el.id} ${el.className}`) && !/location|skill/i.test(`${el.name} ${el.id} ${el.getAttribute("aria-label") || ""}`)) continue;
@@ -305,9 +323,11 @@
       if (kind === "select") f.options = [...el.options].filter((o) => o.value !== "" || o.text.trim()).map((o) => clean(o.text)).filter((t) => !PH_RX.test(t));
       if (kind === "file") f.accept = el.accept || "";
       if (tag === "select" && el.multiple) f.kind = "multiselect";
-      // Some tag widgets expose both an input and its combobox wrapper. Treat them as one control.
+      // Some tag/dropdown widgets expose both an input and its combobox wrapper. Treat them as one control.
       const combo = el.closest("[role=combobox]");
       if (combo && combo !== el && out.some((x) => x.el === combo && /^(skill|current it speciali|industry)/i.test(x.label))) continue;
+      const lyteDrop = tag === "input" && (el.id === "inputId" || !el.name) ? el.closest("lyte-dropdown,.crc-form-row") : null;
+      if (lyteDrop && out.some((x) => x.kind === "combobox" && lyteDrop.contains(x.el) && x.label && x.label === f.label)) continue;
       out.push(f);
     }
     return out;
@@ -359,7 +379,7 @@
     ["grad_year", /(graduation|passing|pass out|completion) ?(year|date)|year of (graduation|passing|passed out)|year passed out|\bbatch\b/],
     ["cgpa", /cgpa|\bgpa\b|percentage|\bgrade\b|\bmarks\b/],
     ["notice", /notice ?period|^notice$|how soon can you join|joining time|available to join in/],
-    ["start_date", /date available|availability date|available (start )?date|start date|earliest (start|join)|date (of|you can) join|available from|joining date|when can you start/],
+    ["start_date", /date available|availability date|available (start )?date|start date|earliest (start|join)|date (of|you can) join|available from|joining date|when can you (start|join)/],
     ["total_exp", /(total|overall|relevant)? ?(years? of )?(work |professional )?experience( in years)?$|how many years of (total |overall |relevant )?(work |professional )?experience( do you have)?\??$|^experience$|years of experience$|total exp/],
     ["current_company", /current (company|employer|organi[sz]ation)|present (company|employer)|company name|employer name|^company$|most recent employer/],
     ["current_title", /^occupation(?: title)?$|current (job )?(title|designation|role|position)|present designation|^job title$|^title$|designation|^headline$/],
@@ -408,6 +428,8 @@
       if (/063504\b/.test(attrs)) return "state";
       if (/063506\b|^\s*Country\s*$/i.test(attrs)) return "country";
       if (/169001\b/.test(attrs)) return "pincode";
+      // Zoho puts a country-code combobox immediately beside the Mobile/Phone input inside the same .crc-form-row
+      if (f.kind === "combobox" && /phone|mobile/i.test(lab) && f.el.closest(".crc-form-row")?.querySelector("input[type=text],input[type=tel]")) return "phone_code";
     }
     if (ac === "honorific-prefix") return "honorific";
     if (/\b(?:address-line[12]|street-address)\b/.test(ac)) return "address";
@@ -477,7 +499,7 @@
   function valueFor(kind, p, f, ctx = {}) {
     const [first, ...rest] = String(p.full_name || "").trim().split(/\s+/);
     const label = norm(f?.label || "");
-    const numericField = f && (f.kind === "number" || /\b(in )?(years|yrs|days|lpa|lakhs?|lacs?|inr|rs|numbers? only|numeric)\b/.test(label) || f.el?.inputMode === "numeric");
+    const numericField = f && (f.kind === "number" || /\b(in )?(years|yrs|days|lpa|lakhs?|lacs?|inr|rs|numbers? only|numeric)\b/.test(label) || f.el?.inputMode === "numeric" || Boolean(f.el?.closest?.("crux-number-component")) || (["current_ctc", "expected_ctc"].includes(kind) && Number.isInteger(f.maxLength) && f.maxLength > 0 && f.maxLength <= 20));
     switch (kind) {
       case "honorific": return p.honorific;
       case "first_name": return first;
@@ -750,7 +772,30 @@
       }
       return opts.filter((o) => (o.el.selected ?? o.el.checked) && !PH_RX.test(o.text)).map((o) => o.text).join(", ") || false;
     }
-    if (f.kind !== "combobox") return false;
+    if (f.kind !== "combobox") {
+      // Zoho Recruit <rec-skills-component> / <skills-tag> uses a plain text input (#addSkills) where each skill is typed and confirmed with Enter/click.
+      if (f.el?.closest?.("rec-skills-component,skills-tag") || f.el?.classList?.contains("skillset-input")) {
+        const el = f.el;
+        const host = el.closest("rec-skills-component,skills-tag,.crc-form-field") || el.parentElement;
+        const added = [];
+        for (const skill of cleanList.slice(0, 12)) {
+          await setText(el, skill);
+          await sleep(160);
+          const sugg = [...(host?.querySelectorAll?.("li,[role=option],.sugg-item,.skill-suggestion") || [])].filter(visible)
+            .find((o) => keyOf(textOf(o)) === keyOf(skill));
+          if (sugg) { realClick(sugg); await sleep(80); added.push(skill); }
+          else {
+            el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter", keyCode: 13, which: 13 }));
+            el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Enter", keyCode: 13, which: 13 }));
+            await sleep(80);
+            if (!el.value) added.push(skill);
+            else { nativeSet(el, ""); fire(el, "input"); break; }
+          }
+        }
+        return added.length ? added.join(", ") : false;
+      }
+      return false;
+    }
     const el = f.el;
     const { widget } = comboScope(el);
     const openButton = widget.querySelector("lyte-drop-button") || widget.querySelector("[role=combobox][aria-controls],[aria-haspopup=listbox]") || el;
@@ -808,8 +853,20 @@
     const isButton = el.tagName === "BUTTON";
     const before = el.value;
     const lyteButton = el.closest("lyte-dropdown")?.querySelector("lyte-drop-button");
-    realClick(lyteButton || el);
+    const zohoAutoInput = el.tagName !== "INPUT" ? el.closest("crux-text-component,.crc-form-autocomplete")?.querySelector("input[type=text]:not([disabled]):not([readonly])") : null;
+    if (zohoAutoInput && visible(zohoAutoInput)) {
+      const ok = await setText(zohoAutoInput, String(want).split(",")[0].trim());
+      if (ok) return String(want).split(",")[0].trim();
+    }
+    const trigger = lyteButton || el;
+    trigger.scrollIntoView?.({ block: "nearest" });
+    realClick(trigger);
     let got = await pickFrom(el, want, kind, 6);
+    if (got == null && lyteButton && !comboOptions(el).length) {
+      // Zoho Lyte can swallow the first click to dismiss an earlier menu; click once more if no options opened.
+      realClick(lyteButton);
+      got = await pickFrom(el, want, kind, 6);
+    }
     if (got == null && !isButton) {
       const typed = /^(yes|no)$/i.test(String(want)) || kind === "race" || kind === "veteran" || kind === "disability" ? "" : String(want).split(",")[0];
       if (typed) {
@@ -819,6 +876,12 @@
     }
     if (got != null) return got;
     el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+    if (lyteButton) {
+      await sleep(40);
+      if (comboOptions(el).length) { realClick(lyteButton); await sleep(40); }
+      el.ownerDocument.body?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      el.ownerDocument.body?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    }
     if (!isButton && el.value !== before) { nativeSet(el, before || ""); el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" })); }   // don't leave our search text behind
     el.blur?.();
     return false;
@@ -904,11 +967,22 @@
   }
   function rowIdentity(f, kind) {
     // Works across ALL Zoho Recruit tenants (not just one numeric prefix) and any indexed subform fields like <digits>_0, <digits>_1.
+    const ac = String(f.el?.getAttribute?.("aria-controls") || "");
+    const durMatch = ac.match(/^cxdby-(\d+)_(\d+)_(from|to)_(month|year)$/i);
+    if (durMatch) {
+      const secEl = f.el?.closest(".Educational_Details,.Experience_Details,.crc-form-sec");
+      const secText = norm(`${secEl?.className || ""} ${textOf(secEl?.querySelector("h2,h3,.cw-section-title"))}`);
+      const section = /education/.test(secText) ? "education" : /experience|employment/.test(secText) ? "employment" : "";
+      if (section) return { section, key: `zoho:${section}:${durMatch[2]}` };
+    }
     const match = String(f.name || "").match(/^(\d{10,})_(\d+)$/);
     if (match) {
       const byPrefix = /^(?:4607900000002041(?:49|51|53|57))$/.test(match[1]) ? "education"
         : /^(?:4607900000002042(?:23|25|27|31))$/.test(match[1]) ? "employment" : "";
-      const section = byPrefix || inferRowSection(f, kind);
+      const secEl = f.el?.closest(".Educational_Details,.Experience_Details,.crc-form-sec");
+      const secText = norm(`${secEl?.className || ""} ${textOf(secEl?.querySelector("h2,h3,.cw-section-title"))}`);
+      const bySection = /education/.test(secText) ? "education" : /experience|employment/.test(secText) ? "employment" : "";
+      const section = byPrefix || bySection || inferRowSection(f, kind);
       if (section) return { section, key: `zoho:${section}:${match[2]}` };
     }
     const el = f.el?.closest("[data-education-row],[data-employment-row],[data-work-history-row],[data-repeatable-section],[data-automation-id*='workExperience'],[data-automation-id*='education'],[class*='education-row'],[class*='experience-row'],[class*='employment-row'],[class*='subform-row'],fieldset");
@@ -925,7 +999,7 @@
     if (section === "education") {
       if (/currently pursuing/.test(label)) return "current";
       if (/start (?:month|year)|from (?:month|year)|^from$|^start date$/.test(label)) return "start_month";
-      if (/^end year$|end date|^to$/.test(label)) return "end_year";
+      if (/end (?:month|year)|to (?:month|year)|end date|^to$/.test(label)) return "end_year";
       return EDUC_FIELDS.has(kind) ? ({ college: "institution", degree: "qualification", major: "field", grad_year: "end_year", cgpa: "grade" })[kind] : undefined;
     }
     if (/^summary$|(?:role|job) (description|responsibilities)/.test(label)) return "summary";
@@ -1013,7 +1087,10 @@
           if (education && f.kind === "date" && key === "start_month") value = row.record?.start_date;
           if (education && f.kind === "date" && key === "end_year") value = row.record?.end_date;
           const datePart = /\bmonth\b/.test(dateLabel) ? "month" : /\byear\b/.test(dateLabel) ? "year" : "";
-          if (typeof value === "string" && /^(start|end)_month$/.test(key) && /^\d{4}-\d{2}$/.test(value)) {
+          if (education && key === "end_year" && datePart === "month" && /^\d{4}-\d{2}/.test(row.record?.end_date || "")) {
+            value = row.record.end_date.slice(0, 7);
+          }
+          if (typeof value === "string" && (/^(start|end)_month$/.test(key) || (education && key === "end_year")) && /^\d{4}-\d{2}$/.test(value)) {
             if (datePart === "year") value = value.slice(0, 4);
             if (datePart === "month") {
               const month = Number(value.slice(5, 7));
@@ -1095,7 +1172,7 @@
         else { it.status = "check"; it.note = decision.note; }
         items.push(it); continue;
       }
-      if (LIST_FIELDS.has(kind) && f.kind !== "textarea" && (CHOICE(f.kind) || f.kind === "multiselect")) {
+      if (LIST_FIELDS.has(kind) && f.kind !== "textarea" && (CHOICE(f.kind) || f.kind === "multiselect" || f.el?.closest?.("rec-skills-component,skills-tag") || f.el?.classList?.contains("skillset-input"))) {
         const want = listValues(kind, f, profile);
         if (want.length) { it.status = "fill"; it.source = "profile"; it.value = want; it.aliases = profile.skill_aliases; }
         else { it.status = "check"; it.note = "No verified entries in Settings"; }
