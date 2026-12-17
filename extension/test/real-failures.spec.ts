@@ -437,3 +437,52 @@ test("Zoho Recruit deep crux-* / crc-form-row / crc-form-tabularrow DOM resolves
   // Zero "(question unclear)" rows
   await expect(page.locator("#dot-apply-panel-host .row").filter({ hasText: "(question unclear)" })).toHaveCount(0);
 });
+
+test("v2.1: Google Forms ARIA radios/listbox, one-click auto-expand history rows, smart picklist AI fallback, and Enter-to-ask", async ({ page }) => {
+  await page.route("https://docs.google.com/forms/d/e/1FAIpQLSTest/viewform", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html><head><title>Application Form - Acme Tech</title></head><body>
+      <form>
+        <div role="listitem">
+          <div role="heading" aria-level="3">Full Name</div>
+          <input type="text" aria-label="Full Name" required>
+        </div>
+        <div role="listitem">
+          <div role="heading" aria-level="3">Are you willing to relocate?</div>
+          <div role="radiogroup" aria-label="Are you willing to relocate?">
+            <div role="radio" aria-label="Yes" aria-checked="false" onclick="this.parentElement.querySelectorAll('[role=radio]').forEach(x=>x.setAttribute('aria-checked','false'));this.setAttribute('aria-checked','true')">Yes</div>
+            <div role="radio" aria-label="No" aria-checked="false" onclick="this.parentElement.querySelectorAll('[role=radio]').forEach(x=>x.setAttribute('aria-checked','false'));this.setAttribute('aria-checked','true')">No</div>
+          </div>
+        </div>
+        <div role="listitem">
+          <label for="cjt">Current Job Title</label>
+          <select id="cjt" name="current_job_title">
+            <option value="">-None-</option>
+            <option value="Fresher">Fresher</option>
+            <option value="Junior Full Stack Developer">Junior Full Stack Developer</option>
+            <option value="Project-Manager">Project-Manager</option>
+          </select>
+        </div>
+        <div class="Educational_Details">
+          <button type="button" class="tabular-group-add" onclick="if(!this.parentElement.querySelector('input')){const d=document.createElement('div');d.className='crc-form-tabularrow';d.innerHTML='<label>Institute / School</label><input type=text name=98597000000269524_1>';this.parentElement.appendChild(d);}">Add</button>
+        </div>
+        <div class="mystery-wrap"><textarea id="mystery2" name="rec-form_43360000008888888" required></textarea></div>
+      </form></body></html>`,
+    }),
+  );
+  await page.goto("https://docs.google.com/forms/d/e/1FAIpQLSTest/viewform");
+  await startExtension(page);
+
+  await expect(page.locator('input[aria-label="Full Name"]')).toHaveValue("Vishal Sharma");
+  // ARIA radiogroup Yes selected cleanly
+  await expect(page.locator('[role="radio"][aria-label="Yes"]')).toHaveAttribute("aria-checked", "true");
+  // Custom employer Current Job Title fell back to AI instead of failing red
+  await expect(page.locator("#cjt")).not.toHaveValue("");
+  // Enter inside custom-question input triggers Ask dot immediately
+  const mysteryRow = page.locator("#dot-apply-panel-host .row").filter({ hasText: "(question unclear)" });
+  const customInput = mysteryRow.locator("input.customq");
+  await customInput.fill("Why Acme Tech?");
+  await customInput.press("Enter");
+  await expect(page.locator("#mystery2")).toHaveValue(/Test answer: Why Acme Tech/);
+});

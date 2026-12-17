@@ -261,28 +261,49 @@
   }
 
   // ---------------- field discovery ----------------
-  const PH_RX = /^(select|choose|please select|no selection|[—–-]*\s*make a selection|--|-$|none selected)/i;   // placeholder options
+  const PH_RX = /^(select|choose|please select|no selection|[—–-]*\s*make a selection|--|-$|none selected|-?\s*none\s*-?)/i;   // placeholder options
   const SKIP_TYPES = /^(hidden|submit|button|reset|image|search|password)$/i;
   function collectControls(root, out = []) {
-    out.push(...root.querySelectorAll("input, textarea, select, [contenteditable='true'], [role='combobox'], button[aria-haspopup='listbox']"));
+    out.push(...root.querySelectorAll("input, textarea, select, [contenteditable='true'], [role='combobox'], button[aria-haspopup='listbox'], [role='button'][aria-haspopup='listbox'], [role='radiogroup'], [role='listbox'][tabindex], .MuiSelect-select, .ant-select-selector"));
     root.querySelectorAll("*").forEach((h) => { if (h.shadowRoot) collectControls(h.shadowRoot, out); });
     return out;
+  }
+  function isChoiceChecked(el) {
+    return Boolean(el?.checked || el?.getAttribute?.("aria-checked") === "true" || el?.getAttribute?.("aria-pressed") === "true");
   }
   function scan(root = formRoot()) {
     const doc = root.ownerDocument || document;
     const out = []; const radios = new Map(); const seen = new Set();
     const all = collectControls(root, []);
+    const controlledIds = new Set(all.flatMap((e) => (e.getAttribute("aria-controls") || e.getAttribute("aria-owns") || "").split(/\s+/)).filter(Boolean));
     const rootIsBody = root === doc.body;
     for (const el of all) {
       if (seen.has(el) || el.closest("#dot-apply-panel-host")) continue; seen.add(el);
       const tag = el.tagName.toLowerCase(); const type = (el.getAttribute("type") || "").toLowerCase();
+      const role = (el.getAttribute("role") || "").toLowerCase();
       if (tag === "input" && SKIP_TYPES.test(type)) continue;
-      if (el.getAttribute("role") === "searchbox") continue;
+      if (role === "searchbox") continue;
       if (el.closest("lyte-search, lyte-drop-box, .lyteSearchInput")) continue;
       if (rootIsBody && el.closest("header, nav, [role='banner'], [role='navigation'], [role='search']")) continue;
-      if (el.disabled || el.readOnly && type !== "file" && el.getAttribute("role") !== "combobox") continue;
+      if (el.disabled || el.getAttribute("aria-disabled") === "true" || (el.readOnly && type !== "file" && role !== "combobox" && role !== "listbox" && !el.getAttribute("aria-haspopup"))) continue;
       if (/search|captcha|g-recaptcha|newsletter|coupon/i.test(`${el.name} ${el.id} ${el.className}`) && !/location|skill/i.test(`${el.name} ${el.id} ${el.getAttribute("aria-label") || ""}`)) continue;
       if (!visible(el)) continue;
+      // Skip popup listboxes owned by another combobox (e.g., Zoho/React-Select popups) — only keep standalone listbox triggers (Google Forms).
+      if (role === "listbox" && ((el.id && controlledIds.has(el.id)) || el.closest("[role=combobox],lyte-dropdown,.select__menu,.MuiPopover-root,.ant-select-dropdown"))) continue;
+      // ARIA radiogroup (Google Forms, Ashby, Radix, Keka, Wellfound): non-<input> [role="radio"] or [aria-pressed] buttons.
+      if (role === "radiogroup") {
+        if (el.querySelector("input[type=radio]")) continue;   // native radio inputs are handled by the input loop below
+        const ariaRadios = [...el.querySelectorAll("[role=radio],button[aria-pressed]")].filter((g) => visible(g) && g.getAttribute("aria-disabled") !== "true");
+        if (ariaRadios.length >= 2) {
+          const info = labelInfo(el, doc);
+          const q = info.label;
+          const options = ariaRadios.map((g) => clean(g.getAttribute("aria-label") || g.getAttribute("data-value") || labelTextOf(g)));
+          if (q && options.some(Boolean)) {
+            out.push({ el: ariaRadios[0], group: ariaRadios, kind: "radio", label: q, labelSource: info.source, name: el.id || "", required: el.getAttribute("aria-required") === "true", options });
+          }
+        }
+        continue;
+      }
       const groupContainer = type === "checkbox" ? el.closest("fieldset,[role=group]") : null;
       const groupName = groupContainer ? clean(byIds(groupContainer.getAttribute("aria-labelledby") || "", doc) ||
         groupContainer.getAttribute("aria-label") || textOf(groupContainer.querySelector(":scope > legend"))) : "";
@@ -312,9 +333,10 @@
         }
         continue;
       }
+      if (el.matches(".ant-select-selector") && el.querySelector("input[role=combobox]")) continue;
       let kind = tag === "select" ? "select" : tag === "textarea" ? "textarea" : el.isContentEditable && tag !== "input" ? "contenteditable"
         : type === "file" ? "file" : type === "checkbox" ? "checkbox" : type === "date" ? "date" : type === "number" ? "number"
-        : (el.getAttribute("role") === "combobox" || el.getAttribute("aria-autocomplete") === "list" || tag === "button") ? "combobox" : "text";
+        : (role === "combobox" || role === "listbox" || el.getAttribute("aria-haspopup") === "listbox" || el.getAttribute("aria-autocomplete") === "list" || tag === "button" || el.matches(".MuiSelect-select,.ant-select-selector")) ? "combobox" : "text";
       const hint = clean(byIds(el.getAttribute("aria-describedby") || "", doc));
       const info = labelInfo(el, doc);
       const f = { el, kind, hint, label: info.label, labelSource: info.source, name: el.name || el.id || "", required: el.required || el.getAttribute("aria-required") === "true",
@@ -658,7 +680,15 @@
   }
   async function clickChoice(group, options, want, kind) {
     const i = matchOption(options, want, kind); if (i < 0) return false;
-    const target = group[i]; if (target.checked) return options[i];
+    const target = group[i];
+    if (isChoiceChecked(target)) return options[i];
+    if (target.tagName !== "INPUT") {
+      target.scrollIntoView?.({ block: "nearest" });
+      realClick(target);
+      await sleep(60);
+      const hasAria = target.hasAttribute("aria-checked") || target.hasAttribute("aria-pressed");
+      return (!hasAria || isChoiceChecked(target)) ? options[i] : false;
+    }
     const lab = target.id ? target.ownerDocument.querySelector(`label[for="${CSS.escape(target.id)}"]`) : target.closest("label");
     (lab && visible(lab) ? lab : target).click();
     await sleep(30);
@@ -669,8 +699,13 @@
   function comboOptions(el) {
     const doc = el.ownerDocument;
     const lbId = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
-    const lb = (lbId && doc.getElementById(lbId)) || [...doc.querySelectorAll("[role=listbox]")].filter(visible).pop();
-    return lb ? [...lb.querySelectorAll("[role=option]")].filter(visible) : [...doc.querySelectorAll(".select__menu [class*=option], [id*=react-select][id*=option]")].filter(visible);
+    const lb = (lbId && doc.getElementById(lbId)) || (el.getAttribute("role") === "listbox" ? el : null) || [...doc.querySelectorAll("[role=listbox],lyte-drop-box")].filter(visible).pop();
+    const sel = "[role=option],lyte-drop-item,.MuiMenuItem-root,.ant-select-item-option";
+    if (lb) {
+      const inside = [...lb.querySelectorAll(sel)].filter(visible);
+      if (inside.length) return inside;
+    }
+    return [...doc.querySelectorAll(".select__menu [class*=option], [id*=react-select][id*=option], .MuiPopover-root .MuiMenuItem-root, .ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option")].filter(visible);
   }
   async function pickFrom(el, want, kind, rounds) {
     for (let t = 0; t < rounds; t++) {
@@ -920,22 +955,33 @@
     }
     return false;
   }
-  /** Read a custom dropdown's choices without choosing (so the AI can pick one): open, read role=option, close. */
+  /** Read a custom dropdown's choices without choosing (so the AI can pick one): open, read options, close cleanly. */
   async function peekOptions(el) {
-    const doc = el.ownerDocument; const before = new Set([...doc.querySelectorAll("[role=listbox]")].filter(visible));
-    realClick(el); let texts = [];
+    const doc = el.ownerDocument;
+    const lyteButton = el.closest?.("lyte-dropdown")?.querySelector("lyte-drop-button");
+    const trigger = lyteButton || el;
+    trigger.scrollIntoView?.({ block: "nearest" });
+    if (lyteButton) await sleep(120);
+    realClick(trigger);
+    let texts = [];
     for (let t = 0; t < 10 && !texts.length; t++) {
-      await sleep(100);
-      const lbId = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
-      const lb = (lbId && doc.getElementById(lbId)) || [...doc.querySelectorAll("[role=listbox]")].filter((x) => visible(x) && !before.has(x)).pop();
-      if (lb) texts = [...lb.querySelectorAll("[role=option]")].map(textOf).filter(Boolean);
+      await sleep(110);
+      if (t === 4 && lyteButton && !comboOptions(el).length) realClick(lyteButton);
+      const opts = comboOptions(el);
+      if (opts.length) texts = opts.map(textOf).map(clean).filter((x) => x && !COMBO_PH.test(x) && !PH_RX.test(x));
     }
     el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
-    await sleep(60);
-    const lbId = el.getAttribute("aria-controls"); const still = lbId && doc.getElementById(lbId);
-    if (still && visible(still) && el.tagName === "BUTTON") realClick(el);
+    await sleep(50);
+    if (lyteButton) {
+      if (comboOptions(el).length) { realClick(lyteButton); await sleep(40); }
+      doc.body?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      doc.body?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    } else {
+      const lbId = el.getAttribute("aria-controls"); const still = lbId && doc.getElementById(lbId);
+      if (still && visible(still) && (el.tagName === "BUTTON" || el.getAttribute("role") === "listbox")) realClick(el);
+    }
     el.blur?.();
-    return texts.slice(0, 60);
+    return [...new Set(texts)].slice(0, 60);
   }
   async function setFile(el, file) {
     const dt = new DataTransfer(); dt.items.add(file);
@@ -961,8 +1007,8 @@
   const COMBO_PH = /^(select|choose|please select|no selection|make a selection|— make|-+|—+|none selected|-?\s*none\s*-?|month|year|day|\s*)$/i;
   function visibleValue(f) {
     if (f.kind === "select") return selectedText(f.el);
-    if (f.kind === "checkbox") return f.el.checked;
-    if (f.kind === "radio" || f.kind === "checkgroup") return f.group.some((g) => g.checked);
+    if (f.kind === "checkbox") return isChoiceChecked(f.el);
+    if (f.kind === "radio" || f.kind === "checkgroup") return f.group.some(isChoiceChecked);
     if (f.kind === "contenteditable") return textOf(f.el);
     if (f.kind === "combobox") {
       if (f.el.value) return f.el.value;
@@ -1227,7 +1273,7 @@
         it.value = v; it.source = "profile";
         if (current && (f.kind === "radio" || f.kind === "checkgroup")) {
           // a choice is already made (by you or the site): never flip it; flag it if it disagrees with your profile
-          const chosen = f.group.findIndex((g) => g.checked);
+          const chosen = f.group.findIndex(isChoiceChecked);
           const same = matchOption(f.options, v, kind) === chosen;
           it.status = same ? "ok-existing" : "check"; it.shown = f.options[chosen];
           if (!same) it.note = `Already chosen: “${f.options[chosen]}”. Your profile says “${v}”`;
@@ -1244,7 +1290,7 @@
       }
       // unknown or questions -> AI (ONLY if it has a real human-readable question label, never opaque IDs or banners)
       if (f.kind === "file" || f.kind === "checkbox") { it.status = f.required ? "check" : "skip"; items.push(it); continue; }
-      if (current) { it.status = "ok-existing"; if (f.kind === "radio" || f.kind === "checkgroup") it.shown = f.options[f.group.findIndex((g) => g.checked)]; items.push(it); continue; }
+      if (current) { it.status = "ok-existing"; if (f.kind === "radio" || f.kind === "checkgroup") it.shown = f.options[f.group.findIndex(isChoiceChecked)]; items.push(it); continue; }
       if (needsCustomQuestion(it)) {
         if (f.required || f.kind === "textarea" || f.kind === "contenteditable" || CHOICE(f.kind)) {
           it.status = "check";
@@ -1469,5 +1515,47 @@
     } catch { return ""; }
   }
 
-  globalThis.DotCore = { norm, clean, dedupe, platform, formRoot, labelFor, labelInfo, isOpaqueLabel, isBannerText, needsCustomQuestion, scan, classify, valueFor, matchOption, phoneParts, plan, apply, questionsFor, questionFor, canAsk, questionText, extractPageContext, capture, setFile, peekOptions, sleep, visible, textOf };
+  /** Non-sensitive profile picklists that can fall back to Ask dot when the employer uses custom option labels (e.g., "Junior Full Stack Developer"). */
+  const PICKLIST_AI_FALLBACK = new Set(["current_title", "industries", "hear_about", "degree", "major", "notice", "total_exp", "relocate", "onsite_ok", "work_auth", "sponsorship", "languages"]);
+  function canFallbackPicklist(item) {
+    return Boolean(item && CHOICE(item.field?.kind) && item.kind && PICKLIST_AI_FALLBACK.has(item.kind) && !needsCustomQuestion(item));
+  }
+
+  /** Safely click "+ Add" inside empty Education / Experience sections so one-click Start fills repeating history rows automatically. */
+  async function expandEmptyHistorySections(root = formRoot(), profile = {}) {
+    let addedEdu = 0, addedExp = 0;
+    const DANGER = /submit|save|next|continue|apply|delete|remove|cancel|login|sign/i;
+    const eduCount = Math.min(3, (profile?.education_history || []).filter((r) => r?.institution && !/\bnptel\b/i.test(`${r.institution} ${r.qualification || ""}`)).length);
+    const empCount = Math.min(3, (profile?.employment_history || []).filter((r) => r?.company).length);
+    const tryExpand = async (containerSels, addTextRx, count) => {
+      if (!count) return 0;
+      const secs = [...root.querySelectorAll(containerSels)].filter(visible);
+      for (const sec of secs) {
+        const existingInputs = [...sec.querySelectorAll("input:not([type=hidden]),textarea,select")].filter(visible);
+        if (existingInputs.length > 0) continue;   // rows already exist — never add duplicates
+        const btn = sec.querySelector("button.tabular-group-add")
+          || [...sec.querySelectorAll("button,a,lyte-button")].find((b) => {
+            if (!visible(b) || b.disabled) return false;
+            const t = clean(textOf(b) || b.getAttribute("aria-label") || "");
+            return t && t.length <= 40 && addTextRx.test(t) && !DANGER.test(t);
+          });
+        if (!btn) continue;
+        let clicked = 0;
+        for (let i = 0; i < count; i++) {
+          if (!btn.isConnected || btn.disabled) break;
+          btn.scrollIntoView?.({ block: "nearest" });
+          btn.click();
+          clicked++;
+          await sleep(260);
+        }
+        if (clicked) { await sleep(350); return clicked; }
+      }
+      return 0;
+    };
+    addedEdu = await tryExpand(".Educational_Details,[data-automation-id*='education' i],[data-section='education']", /^\+?\s*add(\s+(educational|education|school|degree|another))?(\s+details)?$/i, eduCount);
+    addedExp = await tryExpand(".Experience_Details,[data-automation-id*='workExperience' i],[data-section='experience']", /^\+?\s*add(\s+(work|employment|experience|another))?(\s+details)?$/i, empCount);
+    return { addedEdu, addedExp };
+  }
+
+  globalThis.DotCore = { norm, clean, dedupe, platform, formRoot, labelFor, labelInfo, isOpaqueLabel, isBannerText, needsCustomQuestion, scan, classify, valueFor, matchOption, phoneParts, plan, apply, questionsFor, questionFor, canAsk, questionText, canFallbackPicklist, expandEmptyHistorySections, extractPageContext, capture, setFile, peekOptions, sleep, visible, visibleValue, textOf };
 })();

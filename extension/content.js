@@ -98,7 +98,9 @@
         jobPlatform: S.jobPlatform || "",
         platformName: C.platform() === "generic" ? "Company website" : C.platform()[0].toUpperCase() + C.platform().slice(1),
       }).filter((item) => pendingElements.has(item.field.el));
+      if (isTop) Panel.setProgress(`Filling ${plan.filter((i) => i.status === "fill" || i.status === "correct").length || plan.length} fields…`);
       // 1) fixed values from the profile: instant, no AI
+      const filledChecks = [];
       for (const it of plan) {
         S.items.push(it);
         // Re-scan after you edited a field we had filled: keep your edit, never overwrite it.
@@ -107,16 +109,46 @@
         if (it.status === "fill" || it.status === "correct") {
           const shown = await C.apply(it);
           if (shown) S.setBy.set(it.field.el, it.field.el.value ?? shown);
-          it.shown = shown || it.value; it.ui = shown ? (it.status === "correct" ? "corrected" : "filled") : "failed";
-          if (!shown) it.note = "Couldn’t set this field; please fill it";
-          if (it.status === "correct" && shown) it.note = `Was “${String(it.current).slice(0, 60)}”`;
-          if (shown && it.soft) { it.ui = "check"; it.note = it.soft; }
+          if (!shown && C.canFallbackPicklist?.(it)) {
+            const opts = it.field.options?.length ? it.field.options : (it.field.kind === "combobox" ? await C.peekOptions(it.field.el) : []);
+            if (opts.length >= 2) {
+              it.field.options = opts;
+              it.status = "ai";
+              it.source = "ai";
+              it.ui = "pending";
+              it.customQuestion = `${it.field.label} (pick the closest option for: ${Array.isArray(it.value) ? it.value.join(", ") : it.value})`;
+              it.note = "Matching custom dropdown options…";
+            } else {
+              it.shown = it.value; it.ui = "failed"; it.note = "Couldn’t set this field; please fill it";
+            }
+          } else {
+            it.shown = shown || it.value; it.ui = shown ? (it.status === "correct" ? "corrected" : "filled") : "failed";
+            if (!shown) it.note = "Couldn’t set this field; please fill it";
+            if (it.status === "correct" && shown) it.note = `Was “${String(it.current).slice(0, 60)}”`;
+            if (shown && it.soft) { it.ui = "check"; it.note = it.soft; }
+            if (shown && (it.ui === "filled" || it.ui === "corrected") && /^(text|textarea|number|select)$/.test(it.field.kind) && !Array.isArray(it.value)) {
+              filledChecks.push(it);
+            }
+          }
         } else if (it.status === "ok-existing") { it.ui = "existing"; it.shown = it.shown ?? String(it.current ?? ""); }
         else if (it.status === "check") it.ui = "check";
         else if (it.status === "resume") it.ui = "check";
         else if (it.status === "ai" || it.status === "pending") { it.ui = C.canAsk(it) ? "pending" : "check"; if (!C.canAsk(it)) it.note = "This field needs your review."; }
         else it.ui = null;
         if (it.ui) outline(targetEl(it.field), it.ui === "pending" ? "check" : it.ui);
+      }
+      // Post-fill sanity verification: catch controlled React/Angular/Zoho inputs that silently wiped our value
+      if (filledChecks.length) {
+        await C.sleep(180);
+        for (const it of filledChecks) {
+          if (isTouched(it.field)) continue;
+          const nowVal = C.visibleValue?.(it.field);
+          if (!nowVal) {
+            it.ui = "check";
+            it.note = "The page cleared this value — please check it";
+            outline(targetEl(it.field), "check");
+          }
+        }
       }
       for (const it of S.items) if (!it.ui && C.canAsk(it)) {
         it.ui = "check";
@@ -127,7 +159,9 @@
       S.items = S.items.filter((i) => i.ui);
       report();
       // 2) resume upload
-      for (const it of plan.filter((i) => i.kind === "resume")) {
+      const resumeItems = plan.filter((i) => i.kind === "resume");
+      if (resumeItems.length && isTop) Panel.setProgress("Attaching resume PDF…");
+      for (const it of resumeItems) {
         const r = await ensureResume();
         if (!r) { it.ui = "check"; it.note = "No resume PDF found in the dashboard"; continue; }
         const ok = await C.setFile(it.field.el, r.file);
@@ -135,12 +169,14 @@
         outline(targetEl(it.field), it.ui);
       }
       report();
-      // 3) automatic AI answers for required / clear open-ended questions (batched & deduplicated)
+      // 3) automatic AI answers for required / clear open-ended questions & unmatched custom picklists (batched & deduplicated)
       const ai = plan.filter((item) => item.status === "ai" && C.canAsk(item) && !C.needsCustomQuestion?.(item));
+      if (ai.length && isTop) Panel.setProgress(`Drafting ${ai.length} AI answer${ai.length > 1 ? "s" : ""}…`);
       for (let offset = 0; S.started && offset < ai.length; offset += 8) {
         await askFields(ai.slice(offset, offset + 8).filter((item) => !item.askedManually), false);
       }
     } finally {
+      if (isTop) Panel.setProgress("");
       S.busy = false;
       if (S.again) { S.again = false; setTimeout(processNew, 300); }
     }
@@ -156,6 +192,11 @@
     S.jobPlatform = allKnown.find((m) => m.id === S.jobId)?.platform || "";
     if (opts.rescan || profileChanged) { S.processed = new WeakSet(); S.items = []; clearOutlines(); }
     trackEdits(true);
+    // On first Start, auto-expand empty Education / Experience repeating sections so one click fills everything.
+    if (!opts.rescan && C.expandEmptyHistorySections) {
+      if (isTop) Panel.setProgress("Checking Education & Experience sections…");
+      await C.expandEmptyHistorySections(C.formRoot(), S.profile);
+    }
     await processNew();   // one pass over what is on screen now. dot does not keep watching the page.
   }
 
@@ -402,6 +443,12 @@
     remove() { this.host?.remove(); this.host = null; },
     error(t) { this.mount().then(() => { this.root.querySelector(".err").textContent = t; }); },
     toast(t) { const e = this.root.querySelector(".err"); e.textContent = t; e.classList.add("ok"); setTimeout(() => { e.textContent = ""; e.classList.remove("ok"); }, 4500); },
+    setProgress(t) {
+      if (!this.root) return;
+      const s = this.root.querySelector(".sum");
+      if (t) { s.innerHTML = `<span class="v">⏳ ${esc(t)}</span>`; }
+      else if (this.frames.size) { this.renderRows(); }
+    },
     focusPrompt(frameId, idx) {
       if (!this.root) return;
       const findInp = () => (frameId != null ? this.root.querySelector(`.row[data-f="${frameId}"][data-i="${idx}"] input.customq`) : null)
@@ -443,6 +490,7 @@
         const r = await send({ cmd: "search", q }); this.session.matches = r?.matches || []; this.renderJob();
         if (!r?.matches?.length) this.toast("No matching job in the dashboard");
       };
+      box.querySelector(".q").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); box.querySelector(".go").click(); } };
       this.root.querySelector(".plat").textContent = C.platform();
     },
     update({ frameId, rows }) {
@@ -488,11 +536,12 @@
       list.innerHTML = filtered.sort((a, b) => order[a.status] - order[b.status]).map((r) => {
         const k = `${r.frameId}:${r.idx}`;
         const edit = (r.status === "ai" || r.status === "check" || r.status === "failed") ? `<details data-k="${k}" ${keepOpen.has(k) ? "open" : ""}><summary>Edit / paste</summary><textarea>${esc(r.draft || r.value)}</textarea><button data-a="set">Use this</button></details>` : "";
+        const copyBtn = r.draft ? `<button class="ask" data-a="copy" data-txt="${esc(r.draft)}">Copy draft</button>` : "";
         const customPrompt = r.canAsk && r.needsPrompt
-          ? `<div class="cprow"><input class="customq" data-k="${k}" value="${esc(keepPrompts.get(k) || "")}" placeholder="Type what this box asks…"><button class="ask" data-a="regen" ${r.working ? "disabled" : ""}>${r.working ? "Asking dot…" : "Ask dot"}</button></div>`
+          ? `<div class="cprow"><input class="customq" data-k="${k}" value="${esc(keepPrompts.get(k) || "")}" placeholder="Type what this box asks &amp; press Enter…"><button class="ask" data-a="regen" ${r.working ? "disabled" : ""}>${r.working ? "Asking dot…" : "Ask dot"}</button></div>`
           : (r.canAsk ? `<button class="ask" data-a="regen" ${r.working ? "disabled" : ""}>${r.working ? "Asking dot…" : (r.status === "ai" ? "Ask dot again" : "Ask dot")}</button>` : "");
         return `<div class="row ${r.status}" data-f="${r.frameId}" data-i="${r.idx}"><div class="lab" title="Click to highlight on page">${esc(r.label)}</div>
-          <div class="val">${esc(r.draft || r.value) || "<i>empty</i>"}</div>${r.note ? `<div class="note" aria-live="polite">${esc(r.note)}</div>` : ""}${customPrompt}${edit}</div>`;
+          <div class="val">${esc(r.draft || r.value) || "<i>empty</i>"}</div>${r.note ? `<div class="note" aria-live="polite">${esc(r.note)}</div>` : ""}${customPrompt}${copyBtn}${edit}</div>`;
       }).join("") || (all.length ? "<p class='none'>Nothing in this filter.</p>" : "<p class='none'>No form fields found here yet. Open the application form, then press Start (or Scan new step on the next page).</p>");
       if (focusedKey) {
         const nextInp = list.querySelector(`input.customq[data-k="${CSS.escape(focusedKey)}"]`);
@@ -505,9 +554,21 @@
         const frameId = Number(row.dataset.f), idx = Number(row.dataset.i);
         row.querySelector(".lab").onclick = () => send({ cmd: "toFrame", frameId, payload: { cmd: "jump", idx } });
         row.querySelector("[data-a=set]")?.addEventListener("click", () => send({ cmd: "toFrame", frameId, payload: { cmd: "set", idx, value: row.querySelector("textarea").value } }));
-        row.querySelector("[data-a=regen]")?.addEventListener("click", () => {
+        const triggerRegen = () => {
           const customQuestion = row.querySelector("input.customq")?.value?.trim() || "";
           send({ cmd: "toFrame", frameId, payload: { cmd: "regen", idx, customQuestion } });
+        };
+        row.querySelector("[data-a=regen]")?.addEventListener("click", triggerRegen);
+        row.querySelector("input.customq")?.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") { e.preventDefault(); triggerRegen(); }
+        });
+        row.querySelector("[data-a=copy]")?.addEventListener("click", async (e) => {
+          const btn = e.currentTarget;
+          try {
+            await navigator.clipboard.writeText(btn.dataset.txt || "");
+            btn.textContent = "Copied ✓";
+            setTimeout(() => { if (btn.isConnected) btn.textContent = "Copy draft"; }, 2000);
+          } catch { /* clipboard denied */ }
         });
       });
     },
