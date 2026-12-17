@@ -7,7 +7,7 @@ import { isAppliedStage } from "@/lib/stages";
 import { Button, copyText, cx, fmtDate, inputCls, useToast } from "./ui-extra";
 import { PriorityBadge, PrioritySelect, type PriorityFilter } from "./OutreachPriority";
 
-const STAGE: Record<string, string> = { ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening", interview: "Interview", offer: "Offer", blocked: "Couldn't apply" };
+const STAGE: Record<string, string> = { ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening", interview: "Interview", offer: "Offer", blocked: "Couldn't apply", rejected: "Rejected", ghosted: "Ghosted" };
 
 const QUEUES = {
   new: "To connect", invited: "Requests sent", connected: "Connected · ready to message",

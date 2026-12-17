@@ -14,7 +14,7 @@ import { Button, cx, fmtDate, inputCls, useToast } from "./ui-extra";
 type Queue = { items: QueueItem[]; linkedin: LinkedInItem[]; mode: "live" | "capture"; live_switch: boolean; live_blocker: string | null; cap: number; sent_today: number; today: string; counts: Record<QueueState, number> };
 const TABS: [QueueState | "send", string][] = [["send", "To send"], ["followup", "Follow-up due"], ["waiting", "Waiting for reply"], ["done", "Replied / closed"]];
 const KIND: Record<string, string> = { recruiter: "Recruiter", hiring_manager: "Hiring manager", post_author: "Post author", referral: "Referral" };
-const STAGE: Record<string, string> = { ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening", interview: "Interview", blocked: "Couldn't apply" };
+const STAGE: Record<string, string> = { ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening", interview: "Interview", blocked: "Couldn't apply", rejected: "Rejected", ghosted: "Ghosted" };
 const OUTCOME: Record<string, string> = { replied: "Replied", referred: "Referred", no_reply: "No reply" };
 
 function followupBody(it: QueueItem, resumeLink: string) {

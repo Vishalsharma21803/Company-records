@@ -7,7 +7,7 @@ import { Button, cx, fmtDate, inputCls, useToast } from "./ui-extra";
 
 const STAGE_LABEL: Record<string, string> = {
   ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening",
-  interview: "Interview", offer: "Offer", blocked: "Couldn't apply", saved: "Saved", verify: "To verify",
+  interview: "Interview", offer: "Offer", blocked: "Couldn't apply", rejected: "Rejected", ghosted: "Ghosted", saved: "Saved", verify: "To verify",
 };
 
 export type SendTarget = {

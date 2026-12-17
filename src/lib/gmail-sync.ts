@@ -1,7 +1,7 @@
 import { ImapFlow, type FetchMessageObject } from "imapflow";
 import PostalMime from "postal-mime";
 import { sql } from "./db";
-import { matchJob } from "./gmail-rules";
+import { matchJob, mailStage, triage } from "./gmail-rules";
 
 const MAX_SOURCE = 2_000_000;   // bytes read per message: enough for the full text/HTML of almost any job email
 const MAX_HTML = 400_000, MAX_TEXT = 100_000;
@@ -49,7 +49,7 @@ export async function syncGmail(opts: { days?: number; batchLimit?: number } = {
   // The route reports a generic failure, never IMAP metadata or credentials.
   client.on("error", () => {});
   let scanned = 0, inserted = 0, matched = 0, filled = 0, remaining = 0;
-  const changed = 0;
+  let changed = 0;
   try {
     await client.connect();
     const lock = await client.getMailboxLock("INBOX", { readOnly: true });
@@ -104,6 +104,18 @@ export async function syncGmail(opts: { days?: number; batchLimit?: number } = {
             if (!job) return;
             matched++;
             await tx`insert into events(job_id,actor,type,detail) values(${jobId},'gmail','email',${tx.json({ subject, kind: link.kind, category: "action", pending_ai: true })})`;
+            // An application receipt that names this exact job still marks it Applied right away (as before 17 Dec).
+            // The email itself stays pending so dot's AI still reads and files it.
+            const t = triage(sender, subject, msg.flat);
+            if (!(t.certain && t.category === "receipt" && link.kind === "applied_ack")) return;
+            // Older messages must not change a newer application's stage.
+            if (job.applied_at && received && received.getTime() < new Date(job.applied_at).getTime() - 86400000) return;
+            if (!job.applied_at && !["applied", "screening", "interview"].includes(job.stage) && !link.exact) return;
+            const next = mailStage(job.stage, link.kind);
+            if (!next) return;
+            await tx`update jobs set stage=${next}, updated_at=now(), applied_at=coalesce(applied_at,case when ${next} in ('applied','screening','interview') then ${received}::timestamptz else null end) where id=${jobId}`;
+            await tx`insert into events(job_id,actor,type,detail) values(${jobId},'gmail','stage',${tx.json({ from: String(job.stage), to: next })})`;
+            changed++;
           });
         }
       }
