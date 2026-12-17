@@ -131,8 +131,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
           return reply({ ok: true, base64: btoa(bin), filename: decodeURIComponent(r.headers.get("X-Filename") || "vishal_sharma_resume.pdf"), label: decodeURIComponent(r.headers.get("X-Resume-Label") || ""), source: r.headers.get("X-Resume-Source") });
         }
         case "report": await chrome.tabs.sendMessage(tabId, { cmd: "rows", frameId: sender.frameId, rows: msg.rows }, { frameId: 0 }).catch(() => {}); return reply({ ok: true });
+        case "focusPrompt": await chrome.tabs.sendMessage(tabId, { cmd: "focusPrompt", frameId: sender.frameId, idx: msg.idx }, { frameId: 0 }).catch(() => {}); return reply({ ok: true });
         case "broadcast":
           await setS(tabId, { active: msg.payload.cmd !== "stop" });
+          if (msg.payload.cmd === "start" || msg.payload.cmd === "rescan") {
+            await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ["core.js", "content.js"] }).catch(() => {});
+          }
           await chrome.tabs.sendMessage(tabId, msg.payload).catch(() => {}); return reply({ ok: true });
         case "toFrame": await chrome.tabs.sendMessage(tabId, msg.payload, { frameId: msg.frameId }).catch(() => {}); return reply({ ok: true });
         case "capture": {

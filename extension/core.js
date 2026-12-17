@@ -777,22 +777,28 @@
       if (f.el?.closest?.("rec-skills-component,skills-tag") || f.el?.classList?.contains("skillset-input")) {
         const el = f.el;
         const host = el.closest("rec-skills-component,skills-tag,.crc-form-field") || el.parentElement;
-        const added = [];
+        const existingChips = [...(host?.querySelectorAll?.("lyte-tag-item,.skill-chip,.tag,[data-selected-tag],.skills-chip,span.skill-name,li") || [])]
+          .filter((n) => !n.contains(el))
+          .map((n) => clean(textOf(n)).replace(/\s*[×✕✖]$/, "").trim())
+          .filter((t) => t && t.length <= 40);
+        const existingKeys = new Set(existingChips.map(keyOf));
+        const added = [...existingChips];
         for (const skill of cleanList.slice(0, 12)) {
+          if (existingKeys.has(keyOf(skill))) continue;
           await setText(el, skill);
           await sleep(160);
           const sugg = [...(host?.querySelectorAll?.("li,[role=option],.sugg-item,.skill-suggestion") || [])].filter(visible)
             .find((o) => keyOf(textOf(o)) === keyOf(skill));
-          if (sugg) { realClick(sugg); await sleep(80); added.push(skill); }
+          if (sugg) { realClick(sugg); await sleep(80); added.push(skill); existingKeys.add(keyOf(skill)); }
           else {
             el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter", keyCode: 13, which: 13 }));
             el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Enter", keyCode: 13, which: 13 }));
             await sleep(80);
-            if (!el.value) added.push(skill);
+            if (!el.value) { added.push(skill); existingKeys.add(keyOf(skill)); }
             else { nativeSet(el, ""); fire(el, "input"); break; }
           }
         }
-        return added.length ? added.join(", ") : false;
+        return added.length ? [...new Set(added)].join(", ") : false;
       }
       return false;
     }
@@ -952,11 +958,22 @@
     if (/b[. ]?tech|bachelor|undergraduate|\bdegree program\b|university|college/.test(t)) return "university";
     return "";
   }
+  const COMBO_PH = /^(select|choose|please select|no selection|make a selection|— make|-+|—+|none selected|-?\s*none\s*-?|month|year|day|\s*)$/i;
   function visibleValue(f) {
     if (f.kind === "select") return selectedText(f.el);
     if (f.kind === "checkbox") return f.el.checked;
     if (f.kind === "radio" || f.kind === "checkgroup") return f.group.some((g) => g.checked);
     if (f.kind === "contenteditable") return textOf(f.el);
+    if (f.kind === "combobox") {
+      if (f.el.value) return f.el.value;
+      const inner = f.el.tagName !== "INPUT" ? f.el.querySelector("input:not([type=hidden]),textarea") : null;
+      if (inner?.value) return inner.value;
+      if (f.el.tagName !== "INPUT" && !f.el.closest("lyte-multiselect,lyte-tag,[aria-multiselectable=true]")) {
+        const t = clean(textOf(f.el));
+        if (t && !COMBO_PH.test(t) && !/^(select|choose|please select|— make)/i.test(t) && t.length <= 80) return t;
+      }
+      return "";
+    }
     return f.el.value;
   }
   function inferRowSection(f, kind) {
@@ -1157,7 +1174,7 @@
     for (const f of fields) {
       const kind = kinds.get(f);
       const it = { field: f, kind, value: undefined, source: null, status: "skip" };
-      const current = f.kind === "select" ? selectedText(f.el) : f.kind === "checkbox" ? f.el.checked : f.kind === "radio" || f.kind === "checkgroup" ? f.group.some((g) => g.checked) : f.kind === "file" ? f.el.files?.length > 0 : f.kind === "contenteditable" ? textOf(f.el) : f.el.value;
+      const current = f.kind === "file" ? f.el.files?.length > 0 : visibleValue(f);
       it.current = current;
       if (kind === "verify_cc" || /captcha|verification code|one time password|math problem|shown in the image/.test(norm(`${f.label} ${f.name}`))) {
         it.status = "check"; it.note = "Verification is left for you"; items.push(it); continue;
@@ -1395,7 +1412,8 @@
       const h1 = pick(["h1", "[role='heading'][aria-level='1']"]);
       if (h1 && !isBannerText(h1)) jobTitle = h1;
     }
-    // Try splitting "Job Title at Company" / "Job Title - Company" from og:title or document.title
+    // Try splitting "Job Title at Company" / "Company - Job Title" / "Job Title - Company" from og:title or document.title
+    const hostCompany = extractHostCompany(loc);
     const titleStr = ogTitle || clean(doc.title || "");
     if ((!company || !jobTitle) && titleStr) {
       const atMatch = titleStr.match(/^(.+?)\s+(?:at|@)\s+([^|\-–—]+?)(?:\s*[|\-–—].*)?$/i);
@@ -1405,13 +1423,16 @@
       } else {
         const parts = titleStr.split(/\s*[|–—]\s*|\s+-\s+/).map(clean).filter(Boolean);
         if (parts.length >= 2) {
-          if (!jobTitle && parts[0].length <= 100 && !/^(apply|careers?|jobs?)$/i.test(parts[0])) jobTitle = parts[0];
-          const last = parts[parts.length - 1].replace(/\b(careers?|jobs?|hiring|portal|recruiting|apply)\b/gi, "").trim();
-          if (!company && last.length >= 2 && !/^(linkedin|indeed|greenhouse|lever|workday|ashby|zoho|oracle|google forms|wellfound|naukri|icims|taleo)$/i.test(last)) company = last;
+          const slug = (s) => norm(s).replace(/[^a-z0-9]/g, "");
+          const hostSlug = slug(hostCompany);
+          const firstIsCompany = (hostSlug.length >= 3 && (slug(parts[0]) === hostSlug || slug(parts[0]).includes(hostSlug) || hostSlug.includes(slug(parts[0])))) || plat === "lever" || plat === "zoho";
+          const candJob = firstIsCompany ? parts[1] : parts[0];
+          const candCo = (firstIsCompany ? parts[0] : parts[parts.length - 1]).replace(/\b(careers?|jobs?|hiring|portal|recruiting|apply)\b/gi, "").trim();
+          if (!jobTitle && candJob && candJob.length <= 100 && !/^(apply|careers?|jobs?)$/i.test(candJob)) jobTitle = candJob;
+          if (!company && candCo.length >= 2 && !/^(linkedin|indeed|greenhouse|lever|workday|ashby|zoho|oracle|google forms|wellfound|naukri|icims|taleo)$/i.test(candCo)) company = candCo;
         }
       }
     }
-    const hostCompany = extractHostCompany(loc);
     if (!company && hostCompany) company = hostCompany;
     if (!reqId) {
       const m = `${loc.pathname} ${loc.search}`.match(/\b(\d{6,})\b/);

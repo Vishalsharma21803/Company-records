@@ -297,7 +297,7 @@
 
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     (async () => {
-      if (msg.cmd === "open") { if (isTop) await Panel.mount(); trackEdits(true); reply({ ok: true }); return; }   // panel only: nothing is filled until you press Start
+      if (msg.cmd === "open") { if (isTop) await Panel.mount(true); trackEdits(true); reply({ ok: true }); return; }   // panel only: nothing is filled until you press Start
       if (msg.cmd === "start") { if (isTop) await Panel.mount(); await start(msg); reply({ ok: true }); return; }
       if (msg.cmd === "job") { S.jobId = msg.jobId; S.resume = null; S.answerCache.clear(); reply({ ok: true }); return; }
       if (msg.cmd === "rescan") { await start({ rescan: true }); reply({ ok: true }); return; }
@@ -308,7 +308,7 @@
       if (msg.cmd === "set") { await setValue(msg.idx, msg.value); reply({ ok: true }); return; }
       if (msg.cmd === "capture") { reply({ fields: C.capture(C.scan()), url: location.href }); return; }
       if (msg.cmd === "rows" && isTop) { Panel.update(msg); reply({ ok: true }); return; }
-      if (msg.cmd === "focusPrompt" && isTop) { Panel.focusPrompt(msg.idx); reply({ ok: true }); return; }
+      if (msg.cmd === "focusPrompt" && isTop) { Panel.focusPrompt(msg.frameId, msg.idx); reply({ ok: true }); return; }
       reply({ ok: false });
     })();
     return true;
@@ -317,8 +317,11 @@
   // ---------------- the panel (top frame only, in a shadow root so the page's CSS can't break it) ----------------
   const Panel = {
     host: null, root: null, frames: new Map(), session: null, filter: "all",
-    async mount() {
-      if (this.host?.isConnected) return;
+    async mount(refreshSession = false) {
+      if (this.host?.isConnected) {
+        if (refreshSession) { this.session = await send({ cmd: "session" }); this.renderJob(); }
+        return;
+      }
       this.host = document.createElement("div"); this.host.id = "dot-apply-panel-host";
       this.host.style.cssText = "all:initial;position:fixed;top:12px;right:12px;z-index:2147483647;";
       this.root = this.host.attachShadow({ mode: "open" });
@@ -365,8 +368,20 @@
       $(".rescan").onclick = () => send({ cmd: "broadcast", payload: { cmd: "rescan" } });
       $(".askopen").onclick = () => send({ cmd: "broadcast", payload: { cmd: "askOpen" } });
       $(".capture").onclick = async () => {
-        const r = await send({ cmd: "capture" });
-        this.toast(r?.ok ? `Saved form layout (${r.count} blank fields, no answers) so dot can debug this site.` : r?.error || "Layout report failed");
+        const btn = $(".capture");
+        if (btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = "Saving layout…";
+        try {
+          const r = await send({ cmd: "capture" });
+          this.toast(r?.ok ? `Saved form layout (${r.count} blank fields, no answers) so dot can debug this site.` : r?.error || "Layout report failed");
+          btn.textContent = r?.ok ? "Layout saved ✓" : "Report broken form layout";
+          if (r?.ok) setTimeout(() => { if (btn.isConnected) { btn.textContent = "Report broken form layout"; btn.disabled = false; } }, 3000);
+          else btn.disabled = false;
+        } catch {
+          btn.textContent = "Report broken form layout";
+          btn.disabled = false;
+        }
       };
       $(".applied").onclick = async () => {
         if (!this.session?.jobId) { this.toast("Pick the job first"); return; }
@@ -387,8 +402,17 @@
     remove() { this.host?.remove(); this.host = null; },
     error(t) { this.mount().then(() => { this.root.querySelector(".err").textContent = t; }); },
     toast(t) { const e = this.root.querySelector(".err"); e.textContent = t; e.classList.add("ok"); setTimeout(() => { e.textContent = ""; e.classList.remove("ok"); }, 4500); },
-    focusPrompt(idx) {
-      const inp = this.root?.querySelector(`.row[data-i="${idx}"] input.customq`);
+    focusPrompt(frameId, idx) {
+      if (!this.root) return;
+      const findInp = () => (frameId != null ? this.root.querySelector(`.row[data-f="${frameId}"][data-i="${idx}"] input.customq`) : null)
+        || this.root.querySelector(`.row[data-i="${idx}"] input.customq`);
+      let inp = findInp();
+      if (!inp && this.filter !== "all") {
+        this.filter = "all";
+        this.root.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.f === "all"));
+        this.renderRows();
+        inp = findInp();
+      }
       if (inp) { inp.scrollIntoView({ behavior: "smooth", block: "center" }); inp.focus(); }
     },
     renderJob() {
@@ -455,6 +479,10 @@
       });
       const order = { failed: 0, check: 1, pending: 2, ai: 3, corrected: 4, filled: 5, existing: 6 };
       const list = this.root.querySelector(".list");
+      const activeInp = this.root.activeElement?.matches?.("input.customq") ? this.root.activeElement : null;
+      const focusedKey = activeInp?.dataset.k || null;
+      const selStart = activeInp?.selectionStart ?? null;
+      const selEnd = activeInp?.selectionEnd ?? null;
       const keepOpen = new Set([...list.querySelectorAll("details[open]")].map((d) => d.dataset.k));
       const keepPrompts = new Map([...list.querySelectorAll("input.customq")].map((inp) => [inp.dataset.k, inp.value]));
       list.innerHTML = filtered.sort((a, b) => order[a.status] - order[b.status]).map((r) => {
@@ -466,6 +494,13 @@
         return `<div class="row ${r.status}" data-f="${r.frameId}" data-i="${r.idx}"><div class="lab" title="Click to highlight on page">${esc(r.label)}</div>
           <div class="val">${esc(r.draft || r.value) || "<i>empty</i>"}</div>${r.note ? `<div class="note" aria-live="polite">${esc(r.note)}</div>` : ""}${customPrompt}${edit}</div>`;
       }).join("") || (all.length ? "<p class='none'>Nothing in this filter.</p>" : "<p class='none'>No form fields found here yet. Open the application form, then press Start (or Scan new step on the next page).</p>");
+      if (focusedKey) {
+        const nextInp = list.querySelector(`input.customq[data-k="${CSS.escape(focusedKey)}"]`);
+        if (nextInp) {
+          nextInp.focus({ preventScroll: true });
+          if (selStart != null && selEnd != null) nextInp.setSelectionRange(selStart, selEnd);
+        }
+      }
       list.querySelectorAll(".row").forEach((row) => {
         const frameId = Number(row.dataset.f), idx = Number(row.dataset.i);
         row.querySelector(".lab").onclick = () => send({ cmd: "toFrame", frameId, payload: { cmd: "jump", idx } });

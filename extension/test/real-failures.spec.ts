@@ -288,6 +288,18 @@ test("Page context extraction detects Indeed SmartApply, Workday, iCIMS, and JSO
   expect(wdCtx.hostCompany).toBe("q2ebanking");
   expect(wdCtx.jobTitle).toBe("Software Engineer I");
   expect(wdCtx.reqId).toBe("7654321");
+
+  await page.route("https://jobs.lever.co/hevodata/6cbbe304-e065-4711-bf3e-756795d2bc2a/apply", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html><head><title>Hevo Data - SDE I</title></head><body><form><input name="name"></form></body></html>`,
+    }),
+  );
+  await page.goto("https://jobs.lever.co/hevodata/6cbbe304-e065-4711-bf3e-756795d2bc2a/apply");
+  await page.addScriptTag({ path: path.join(__dirname, "../core.js") });
+  const leverCtx = await page.evaluate(() => (globalThis as any).DotCore.extractPageContext());
+  expect(leverCtx.company).toBe("Hevo Data");
+  expect(leverCtx.jobTitle).toBe("SDE I");
 });
 
 test("Zoho Recruit deep crux-* / crc-form-row / crc-form-tabularrow DOM resolves every label and fills cleanly", async ({ page }) => {
