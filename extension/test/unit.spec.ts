@@ -83,7 +83,10 @@ const OPTIONS: [string[], string, string, string | null][] = [
   [["Germany (+49)", "India (+91)", "United States (+1)"], "+91", "phone_code", "India (+91)"], [["Afghanistan", "India", "Indonesia"], "India", "country", "India"],
   [["Job Board", "LinkedIn", "Company Website", "Employee Referral"], "LinkedIn", "hear_about", "LinkedIn"], [["Company Website", "Indeed", "Referral", "Other"], "Wellfound", "hear_about", "Other"],
   [["Mobile", "Landline"], "Mobile", "phone_type", "Mobile"], [["Yes, I can make the commute", "Yes, I am planning to relocate", "Yes, but I need relocation assistance", "No"], "Yes", "relocate", "Yes, I am planning to relocate"],
-  [["2024", "2025", "2026"], "2026", "grad_year", "2026"], [["Plan, Huesca, Spain", "Planá, Czechia"], "Ludhiana", "city", null], [["Ludhiāna, Ludhiana, Punjab, IND", "Ludhiana, Punjab, IND"], "Ludhiana, Punjab", "city", "Ludhiāna, Ludhiana, Punjab, IND"],
+  [["2024", "2025", "2026"], "2026", "grad_year", "2026"], [["Plan, Huesca, Spain", "Planá, Czechia"], "Ludhiana", "city", null], [["Ludhiāna, Ludhiana, Punjab, IND", "Ludhiana, Punjab, IND"], "Ludhiana, Punjab", "city", "Ludhiana, Punjab, IND"],
+  [["Naya Gaon (Mohali), NA, Mohali, Punjab, India - 160103", "Kharar, NA, Mohali, Punjab, India - 140301", "Mohali, Dhanora, Gadchiroli, Maharashtra, India - 442606", "Sahauran, Sahauran, Mohali, Punjab, India - 140301"], "Mohali", "city", null],
+  [["Naya Gaon (Mohali), NA, Mohali, Punjab, India - 160103", "Mohali, Punjab, India"], "Mohali", "city", "Mohali, Punjab, India"],
+  [["Mohali, Ajitgarh, Punjab, IND", "Morinda, Punjab, IND"], "Mohali, Punjab", "city", "Mohali, Ajitgarh, Punjab, IND"],
   [["Yes - I consent to receiving text messages", "No - I do not consent to receiving text messages"], "No", null as never, "No - I do not consent to receiving text messages"],
   [["Option A", "Option B"], "Something unrelated", null as never, null],
 ];

@@ -61,11 +61,11 @@ export async function serve(page: Page, file: string, host: string) {
 }
 
 /** Inject the extension into every frame (like chrome.scripting.executeScript allFrames) and press Start. */
-export async function startExtension(page: Page, holdAnswers = false) {
+export async function startExtension(page: Page, holdAnswers = false, profileOverride: Record<string, unknown> | null = null) {
   // like the extension: every frame we can script; cross-origin third-party frames (captchas) get their own isolated copy, which the guard in content.js skips
   const top = new URL(page.url()).origin;
   const frames = page.frames().filter((f) => { try { const u = new URL(f.url()); return f === page.mainFrame() || u.origin === top || f.url() === "about:srcdoc"; } catch { return false; } });
-  for (const f of frames) await f.evaluate(stub, { profile: PROFILE, pdf: PDF });
+  for (const f of frames) await f.evaluate(stub, { profile: profileOverride ? { ...PROFILE, ...profileOverride } : PROFILE, pdf: PDF });
   if (holdAnswers) await page.evaluate(() => {
     const w = window as any;
     w.__answerGate = new Promise<void>((resolve) => { w.__releaseAnswer = resolve; });

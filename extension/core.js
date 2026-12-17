@@ -625,6 +625,29 @@
       }).filter((x) => x.s > 0).sort((a, b) => b.s - a.s);
       if (scored.length) return scored[0].k;
     }
+    if (kind === "city" || kind === "state") {
+      // Never pick sub-locality postal/PIN records like "Naya Gaon (Mohali), NA, Mohali, Punjab, India - 160103"
+      // or "Mohali, Dhanora, Gadchiroli, Maharashtra, India - 442606".
+      const cleanGeo = (o) => Boolean(o) && !/\bna\b/.test(o) && !/\b\d{5,6}\b/.test(o);
+      const parts = String(want).split(",").map(norm).filter((x) => x.length >= 2);
+      const primary = parts[0] || w;
+      const secondary = parts[1] || "";
+      i = opts.findIndex((o) => cleanGeo(o) && (o === w || o.startsWith(w + " ")));
+      if (i >= 0) return i;
+      if (primary && secondary) {
+        i = opts.findIndex((o) => cleanGeo(o) && (o === primary || o.startsWith(primary + " ")) && o.includes(secondary));
+        if (i >= 0) return i;
+        i = opts.findIndex((o) => cleanGeo(o) && o.includes(primary) && o.includes(secondary));
+        if (i >= 0) return i;
+      }
+      if (primary && primary.length >= 3) {
+        i = opts.findIndex((o) => cleanGeo(o) && (o === primary || o.startsWith(primary + " ")));
+        if (i >= 0) return i;
+      }
+      // Fuzzy fallback (e.g. Lever "Mohali, Ajitgarh, Punjab, IND"), never postal/NA records.
+      i = opts.findIndex((o) => cleanGeo(o) && primary.length >= 3 && o.includes(primary));
+      return i;
+    }
     i = opts.findIndex((o) => o && (o.includes(w) || (w.includes(o) && o.length >= 4))); if (i >= 0) return i;
     // degree aliases
     if (kind === "degree") { i = opts.findIndex((o) => /b\.? ?tech|b\.? ?e\b|bachelor/.test(o)); if (i >= 0) return i;
@@ -708,6 +731,9 @@
       const inside = [...controlled.querySelectorAll(OPT_SEL)].filter(visible);
       if (inside.length) return inside;
     }
+    // The trigger names its own list and that list exists but is still closed: the click didn't open it yet.
+    // Never borrow another dropdown's menu in that case (that's how Education "From Month" got skipped).
+    if (controlled && !visible(controlled) && beforeOpen) return [];
     if (el.getAttribute("role") === "listbox") {
       const inside = [...el.querySelectorAll(OPT_SEL)].filter(visible);
       if (inside.length) return inside;
@@ -715,10 +741,16 @@
     const popups = visiblePopups(doc);
     // Prefer a popup that opened AFTER clicking this trigger so we never read a previous dropdown's fading menu.
     const fresh = beforeOpen ? popups.filter((p) => !beforeOpen.has(p)) : [];
-    const lb = fresh.pop() || popups.pop();
+    // With a before-open snapshot, only a menu that opened after our click counts; stale menus belong to other fields.
+    const lb = beforeOpen ? fresh.pop() : popups.pop();
     if (lb) {
       const inside = [...lb.querySelectorAll(OPT_SEL)].filter(visible);
       if (inside.length) return inside;
+    }
+    if (beforeOpen) {
+      const owned = comboContainer(el);
+      const local = owned && owned !== el ? [...owned.querySelectorAll(OPT_SEL)].filter(visible) : [];
+      return local;
     }
     return [...doc.querySelectorAll(`.select__menu [class*=option], ${OPT_SEL}`)].filter(visible);
   }
@@ -990,27 +1022,33 @@
     const lyteButton = el.closest("lyte-dropdown")?.querySelector("lyte-drop-button");
     const zohoAutoInput = el.tagName !== "INPUT" ? el.closest("crux-text-component,.crc-form-autocomplete")?.querySelector("input[type=text]:not([disabled]):not([readonly])") : null;
     if (zohoAutoInput && visible(zohoAutoInput)) {
+      // Zoho's City/State .crc-form-autocomplete popup lists 5-part rural postal records that overwrite Street, City, State, and Zip.
+      // Type the clean value directly, dismiss the postal popup with Escape, and verify the input keeps it.
       const cleanVal = String(want).split(",")[0].trim();
-      const beforeAuto = new Set(visiblePopups(doc));
-      zohoAutoInput.focus?.();
-      nativeSet(zohoAutoInput, cleanVal);
-      zohoAutoInput.dispatchEvent(new InputEvent("input", { bubbles: true, data: cleanVal, inputType: "insertText" }));
-      zohoAutoInput.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: cleanVal.at(-1) || "a" }));
-      const picked = await pickFrom(zohoAutoInput, want, kind, 8, beforeAuto);
-      if (picked) return picked;
-      fire(zohoAutoInput, "change");
-      zohoAutoInput.blur?.(); fire(zohoAutoInput, "blur", "focusout");
-      if (zohoAutoInput.value && norm(zohoAutoInput.value) === norm(cleanVal)) return cleanVal;
+      const ok = await setText(zohoAutoInput, cleanVal);
+      zohoAutoInput.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+      await sleep(25);
+      if (norm(zohoAutoInput.value) !== norm(cleanVal)) { nativeSet(zohoAutoInput, cleanVal); fire(zohoAutoInput, "input", "change"); }
+      if (ok || (zohoAutoInput.value && norm(zohoAutoInput.value) === norm(cleanVal))) return cleanVal;
     }
     const beforeOpen = new Set(visiblePopups(doc));
     const trigger = lyteButton || el;
     trigger.scrollIntoView?.({ block: "nearest" });
     realClick(trigger);
     let got = await pickFrom(el, want, kind, 16, beforeOpen);
-    if (got == null && lyteButton && !comboOptions(el, beforeOpen).length && !el._dotPeekedOptions?.length) {
-      // Zoho Lyte can swallow the first click to dismiss an earlier menu; click once more if no options opened.
-      realClick(lyteButton);
+    for (let retry = 0; retry < 2 && got == null && !comboOptions(el, beforeOpen).length && !el._dotPeekedOptions?.length; retry++) {
+      // The first click is often swallowed while an earlier menu closes (Zoho Lyte, MUI): wait, then click again.
+      await sleep(60 + retry * 80);
+      if (comboOptions(el, beforeOpen).length) { got = await pickFrom(el, want, kind, 16, beforeOpen); break; }
+      realClick(trigger);
       got = await pickFrom(el, want, kind, 16, beforeOpen);
+    }
+    if (got != null && !isInput && !visibleValue({ el, kind: "combobox" })) {
+      // The click fired while the popup was still animating and did not commit on the trigger — retry once cleanly.
+      await sleep(50);
+      realClick(trigger);
+      const retried = await pickFrom(el, want, kind, 16, beforeOpen);
+      if (retried != null) got = retried;
     }
     if (got == null) {
       const typed = /^(yes|no)$/i.test(String(want)) || kind === "race" || kind === "veteran" || kind === "disability" ? "" : String(want).split(",")[0].trim();
