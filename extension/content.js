@@ -439,12 +439,20 @@
           <b>What each button does</b>
           <ul>
             <li><b>Start / Scan new step</b> — Fills visible profile fields, attaches this job’s resume PDF, and drafts required open-ended answers once. On multi-step forms, press <b>Scan new step</b> on each new page.</li>
+            <li><b>Ask dot about this job</b> — Type any question in the box below the job selector to get a direct, job-specific answer you can copy anywhere.</li>
             <li><b>Ask dot</b> (on any field or <b>Ask dot · open</b>) — Asks dot to draft or rewrite an answer for a specific question (including optional boxes).</li>
             <li><b>Mark applied</b> — Moves this job to <i>Applied</i> in Company Records after you submit yourself.</li>
             <li><b>Report layout</b> — Saves only this form’s blank field structure (never your answers) so dot can fix autofill bugs on this site.</li>
           </ul>
         </div>
         <div class="job"></div>
+        <div class="direct-ask">
+          <div class="askrow">
+            <input class="askinput" placeholder="Ask dot any question about this job…" aria-label="Ask dot a question about this job">
+            <button class="askgo primary" type="button" title="Ask dot directly using this job's details and your profile">Ask dot</button>
+          </div>
+          <div class="askans" hidden></div>
+        </div>
         <div class="sum"><span class="y">Not started. Confirm the job above, then press Start.</span></div>
         <div class="tabs" hidden>
           <button class="tab active" data-f="all">All</button>
@@ -494,6 +502,60 @@
         const r = await send({ cmd: "applied", jobId: this.session.jobId, url: location.href });
         this.toast(r?.ok ? (r.changed ? "Marked Applied in the dashboard" : `Already ${r.stage}`) : r?.error || "Couldn’t update the dashboard");
       };
+      const askInput = $(".askinput");
+      const askGo = $(".askgo");
+      const askAns = $(".askans");
+      const runDirectAsk = async () => {
+        const q = askInput.value.trim();
+        if (!q || askGo.disabled) return;
+        if (q.length < 2) { this.toast("Type at least 2 characters to ask dot."); return; }
+        askGo.disabled = true;
+        askInput.disabled = true;
+        askGo.textContent = "Asking…";
+        askAns.hidden = false;
+        askAns.innerHTML = `<div class="askmeta"><span>⏳ Asking dot…</span></div>`;
+        try {
+          const page = new URL(location.href); page.search = ""; page.hash = "";
+          const jobId = this.session?.jobId || S.jobId || null;
+          const pageContext = this.session?.pageContext || S.pageContext || (C.extractPageContext ? C.extractPageContext() : null);
+          const reply = await send({
+            cmd: "answers",
+            jobId,
+            url: page.href,
+            manual: true,
+            pageContext,
+            questions: [{ id: "direct", question: q, kind: "textarea" }],
+          });
+          const row = reply?.answers?.find((a) => a.id === "direct");
+          if (row?.answer) {
+            const ansText = String(row.answer);
+            askAns.innerHTML = `<div class="askmeta"><span class="askq" title="${esc(q)}">${esc(q)}</span><div class="askacts"><button class="askcopy" type="button">Copy</button><button class="askclr" type="button" title="Close answer">✕</button></div></div><div class="askbody">${esc(ansText)}</div>${reply?.fallback ? `<div class="note">${esc(reply.fallback)}</div>` : ""}`;
+            askAns.querySelector(".askcopy").onclick = async (e) => {
+              const b = e.currentTarget;
+              try {
+                await navigator.clipboard.writeText(ansText);
+                b.textContent = "Copied ✓";
+                setTimeout(() => { if (b.isConnected) b.textContent = "Copy"; }, 2000);
+              } catch { /* clipboard denied */ }
+            };
+            askAns.querySelector(".askclr").onclick = () => { askAns.hidden = true; askAns.innerHTML = ""; };
+          } else {
+            const err = row?.warning || reply?.error || "No answer returned. Try rephrasing your question.";
+            askAns.innerHTML = `<div class="askmeta"><span class="askerr">${esc(err)}</span><button class="askclr" type="button" title="Close">✕</button></div>`;
+            askAns.querySelector(".askclr").onclick = () => { askAns.hidden = true; askAns.innerHTML = ""; };
+          }
+        } catch {
+          askAns.innerHTML = `<div class="askmeta"><span class="askerr">Couldn’t reach dot. Try again.</span><button class="askclr" type="button" title="Close">✕</button></div>`;
+          askAns.querySelector(".askclr").onclick = () => { askAns.hidden = true; askAns.innerHTML = ""; };
+        } finally {
+          askGo.disabled = false;
+          askInput.disabled = false;
+          askGo.textContent = "Ask dot";
+          askInput.focus();
+        }
+      };
+      askGo.onclick = runDirectAsk;
+      askInput.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); runDirectAsk(); } };
       this.root.querySelectorAll(".tab").forEach((btn) => {
         btn.onclick = () => {
           this.filter = btn.dataset.f;
@@ -659,6 +721,14 @@
   .job{padding:8px 12px;border-bottom:1px solid #f1f5f9;display:flex;flex-direction:column;gap:4px}.job select,.job input{width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:8px;padding:5px 6px;font:inherit}
   .job label{display:flex;flex-direction:column;gap:2px;font-weight:600}.job small.det{color:#64748b;font-size:11px}.srch{display:flex;gap:4px}.srch input{flex:1}
   .jhead{font-size:11px}.jok{color:#047857;font-weight:600}.jwarn{color:#b45309;font-weight:600}
+  .direct-ask{padding:8px 12px;border-bottom:1px solid #f1f5f9;background:#faf5ff;display:flex;flex-direction:column;gap:6px}
+  .askrow{display:flex;gap:4px}.askinput{flex:1;min-width:0;box-sizing:border-box;border:1px solid #c4b5fd;background:#fff;border-radius:8px;padding:5px 8px;font:inherit}
+  .askinput:focus{outline:2px solid #8b5cf6;border-color:#8b5cf6}.askgo{margin:0;white-space:nowrap;font-size:12px;font-weight:600;padding:5px 10px}
+  .askans{background:#fff;border:1px solid #ddd6fe;border-left:4px solid #8b5cf6;border-radius:8px;padding:6px 8px;display:flex;flex-direction:column;gap:4px}.askans[hidden]{display:none}
+  .askmeta{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:#6d28d9}.askq{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .askacts{display:flex;align-items:center;gap:4px;flex-shrink:0}.askcopy{font-size:11px;padding:2px 7px;margin:0;color:#4338ca;border-color:#c7d2fe;background:#eef2ff}
+  .askclr{border:0;background:transparent;padding:0 3px;margin:0;color:#64748b;font-size:12px;cursor:pointer}.askerr{color:#b91c1c;font-weight:600}
+  .askbody{color:#1e293b;white-space:pre-wrap;word-break:break-word;max-height:150px;overflow:auto;font-size:12.5px;user-select:text}
   .sum{display:flex;flex-wrap:wrap;gap:4px;padding:6px 12px}.sum span{border-radius:999px;padding:1px 8px;font-size:11px}
   .tabs{display:flex;gap:4px;padding:0 12px 6px;border-bottom:1px solid #f1f5f9}.tab{flex:1;font-size:11px;padding:3px 6px;border-radius:6px;background:#f8fafc;border:1px solid #e2e8f0;color:#475569;margin:0}.tab.active{background:#4f46e5;color:#fff;border-color:#4f46e5}
   .g{background:#ecfdf5;color:#047857}.b{background:#eff6ff;color:#1d4ed8}.v{background:#f5f3ff;color:#6d28d9}.y{background:#fffbeb;color:#b45309}.r{background:#fef2f2;color:#b91c1c}
