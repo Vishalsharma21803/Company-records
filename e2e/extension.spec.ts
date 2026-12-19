@@ -69,6 +69,28 @@ test("X1 unpacked extension: connect, Start, fill, resume, pick job, Mark applie
   const jobId = await sel.locator("option").nth(1).getAttribute("value");
   await sel.selectOption(jobId!);
   await expect(panel.locator(".err")).toContainText("Job set");
+
+  // direct "Ask dot about this job" input box: sends linked job_id + question, shows answer + Copy + Clear
+  let directReq: any = null;
+  await ctx.route("**/api/autofill/answers", async (route) => {
+    directReq = route.request().postDataJSON();
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ answers: [{ id: "direct", answer: "I built full-stack React and Node.js systems at Sifars that match this role." }] }),
+    });
+  });
+  await panel.locator("input.askinput").fill("Why am I a good fit for this role?");
+  await panel.locator("input.askinput").press("Enter");
+  await expect(panel.locator(".askbody")).toContainText("I built full-stack React and Node.js systems at Sifars", { timeout: 15_000 });
+  expect(directReq?.job_id).toBe(jobId);
+  expect(directReq?.manual).toBe(true);
+  expect(directReq?.questions?.[0]?.question).toBe("Why am I a good fit for this role?");
+  await expect(panel.locator(".askcopy")).toBeVisible();
+  await panel.locator(".askclr").click();
+  await expect(panel.locator(".askans")).toBeHidden();
+  await ctx.unroute("**/api/autofill/answers");
+
   form.once("dialog", (d) => d.accept());
   await panel.locator("button.applied").click();
   await expect(panel.locator(".err")).toContainText(/Marked Applied|Already applied/);
