@@ -1,6 +1,6 @@
 # Platform plan
 
-Status: v2 (26 Dec 2026), after prototypes. The change log at the end says what they changed.
+Status: built and tested (26 Dec 2026). Results are under "Test results". The change log at the end says what they changed.
 
 ## Goal
 Anyone invited can sign up, connect their own AI (Claude Code, Codex or Antigravity) and run a job search that is as strict as
@@ -49,3 +49,28 @@ A. Database + tenant context → B. accounts → C. rules + setup + Settings UI 
 | Résumé PDF on the server | Works, 41 ms | Rendered in the dashboard from checked facts |
 | Bright Data without a session header | Works: 60 jobs from one page | Header optional, one page at a time |
 | New-user creation | The live database role cannot create schemas | One locked-down database function does it, for names of one fixed pattern only |
+
+## Test results (26 Dec 2026)
+| Check | Result |
+|---|---|
+| Existing Playwright suite | 91 passed, 5 skipped (they need a live service or key) |
+| Platform suite | 13 of 13 passed |
+| Plugin engine | 30 of 30 passed |
+| New version on a database without the update | Existing pages work as before |
+| Replay of 19 Dec | 81 of 132 accepted jobs kept (61%), under the 90% target. The drops were read: nearly all break a stated rule (senior or lead titles, other work, posts 60 or more days old). The one clear mistake was fixed |
+| Live search, made-up marketer | 1,630 found, 163 opened, 20 shortlisted, all 20 shown to be open. $0.24, 11.5 minutes. The spending stop worked |
+| Free sources only, made-up accountant | 284 found, 3 shortlisted, $0 |
+| Claude Code | Set-up from a résumé, judging and résumé tailoring |
+| Antigravity | Carried out an instruction from the dashboard |
+| Codex | Install and server registration only. The login available for testing is signed out |
+| Not tested | Windows |
+
+## Change log: what the live tests changed (v2 → v3)
+| Seen | Change |
+|---|---|
+| "Check" jobs used up the daily number before stronger ones | Strong matches are saved first; the rest wait until all are judged |
+| Jobs over the daily number, or never judged, were lost | The next search brings them back and opens them again |
+| An AI closed halfway left its instruction stuck for 2 hours | The next AI is offered it, marked as already started |
+| The "remote, open to any country" switch did nothing once a country was set | It works, and has a test |
+| Glassdoor's placeholder of 1 month was shown as "0 years" | Ignored; the description decides |
+| Old jobs could hide that no source could be searched | That is checked before old jobs are added |

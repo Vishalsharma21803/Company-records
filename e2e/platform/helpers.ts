@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, request, type APIRequestContext } from "@playwright/test";
-export const BASE = "http://localhost:3101";
+export const BASE = `http://localhost:${process.env.E2E_PORT || 3101}`;
 export const PASSWORD = "correct horse battery";
 export async function owner() {
   const c = await request.newContext({ baseURL: BASE });
