@@ -55,7 +55,7 @@ function stagePageOffsets(board: HTMLDivElement): number[] {
 
 function isTailoredResume(j: JobRow): boolean {
   const r = j.resumes[0];
-  return Boolean(r && (/tailor/i.test(r.label) || (r.filename && r.filename !== "vishal_sharma_resume.pdf")));
+  return Boolean(r && (/tailor/i.test(r.label) || (r.filename && r.filename !== "vishal_sharma_resume.pdf" && !/^(base|original)/i.test(r.label))));
 }
 
 export function Board({ initial, slackThread, unmatched = 0 }: { initial: JobRow[]; slackThread?: string; unmatched?: number }) {

@@ -1,15 +1,18 @@
 import { NextResponse } from "next/server";
-import { checkCredentials, createSession, SESSION_COOKIE } from "@/lib/auth";
+import { signedIn } from "@/lib/session-response";
+import { attemptKeys, loginUser, recordAttempt, tooManyAttempts } from "@/lib/platform";
+import { checkCredentials } from "@/lib/auth";
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
   const user = String(body.username ?? ""), pass = String(body.password ?? "");
-  if (!checkCredentials(user, pass)) {
+  const keys = attemptKeys(req, user);
+  if (await tooManyAttempts(keys)) return NextResponse.json({ error: "Too many tries. Wait 15 minutes, then try again." }, { status: 429 });
+  const subject = checkCredentials(user, pass) ? user.trim().toLowerCase() : pass.length <= 200 ? await loginUser(user, pass) : null;
+  if (!subject) {
+    await recordAttempt(keys);
     await new Promise((r) => setTimeout(r, 400));
     return NextResponse.json({ error: "Wrong username or password" }, { status: 401 });
   }
-  const { token, maxAge } = await createSession(user.trim().toLowerCase());
-  const res = NextResponse.json({ ok: true });
-  res.cookies.set(SESSION_COOKIE, token, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production" && !process.env.INSECURE_COOKIE, path: "/", maxAge });
-  return res;
+  return signedIn(subject);
 }

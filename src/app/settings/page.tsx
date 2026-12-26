@@ -1,4 +1,5 @@
 import { SettingsPage } from "@/components/Settings";
 import { ToastProvider } from "@/components/ui";
+import { slackLink, userPage } from "@/lib/user-page";
 export const dynamic = "force-dynamic";
-export default function Page() { return <ToastProvider><SettingsPage slackThread={process.env.SLACK_THREAD_URL} /></ToastProvider>; }
+export default userPage((me) => <ToastProvider><SettingsPage slackThread={slackLink(me)} owner={me.owner} username={me.username} /></ToastProvider>);

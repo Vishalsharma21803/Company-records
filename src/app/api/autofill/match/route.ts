@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
-import { autofillAuth } from "@/lib/autofill-auth";
+import { withExtension } from "@/lib/with-user";
 export const dynamic = "force-dynamic";
 
 const CORP_WORDS = /\b(pvt|private|ltd|limited|inc|llc|llp|corp|corporation|technologies|technology|solutions|services|systems|software|consulting|india|global|group|labs)\b/g;
@@ -18,8 +18,7 @@ function tokens(s: string) {
 
 /** Find the Company Records job for the page the extension is on:
  *  exact link/ID -> page company + title + ATS host slug -> recent dashboard Apply click -> plus Ready jobs for 1-click pick. */
-export async function GET(req: Request) {
-  const denied = await autofillAuth(req); if (denied) return denied;
+async function get(req: Request) {
   const q = new URL(req.url).searchParams;
   const search = (q.get("q") ?? "").trim().toLowerCase();
   if (search) {   // manual pick from the extension: search company/title among jobs still in play
@@ -128,3 +127,5 @@ export async function GET(req: Request) {
     confident,
   });
 }
+
+export const GET = withExtension(get);

@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { sql } from "@/lib/db";
-import { getJobDetail, logEvent } from "@/lib/queries";
-import { candidateYears, readyFitTier } from "@/lib/ready-fit";
+import { fitTierFor, getJobDetail, logEvent } from "@/lib/queries";
 import { STAGE_KEYS, ACTIVE_STAGES } from "@/lib/stages";
+import { withUser } from "@/lib/with-user";
 
 export const dynamic = "force-dynamic";
 const uuid = z.string().uuid();
 
-export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
+async function get(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!uuid.safeParse(id).success) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const d = await getJobDetail(id);
@@ -31,7 +31,7 @@ const Patch = z.object({
   applied_at: z.string().nullable().optional(),
 });
 
-export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function patch(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!uuid.safeParse(id).success) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const parsed = Patch.safeParse(await req.json().catch(() => ({})));
@@ -50,13 +50,17 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const fitChanged = keys.some((key) => ["title", "experience", "jd_text"].includes(key));
   const [fit] = await sql`update jobs set ${sql(d as Record<string, never>, keys as never)}, updated_at = now() where id = ${id}
     ${fitChanged ? sql`returning title, experience, match_pct, why_fit, gaps, jd_text,
-      (select value->>'total_experience' from app_settings where key = 'profile') as candidate_experience` : sql``}`;
+      (select value->>'total_experience' from app_settings where key = 'profile') as candidate_experience,
+      (select value from app_settings where key = 'search_rules') as search_rules` : sql``}`;
   if (d.stage && d.stage !== cur.stage) await logEvent(id, "stage", { from: cur.stage, to: d.stage });
   const other = keys.filter((k) => k !== "stage" && k !== "applied_at");
   if (other.length) await logEvent(id, "edit", { fields: other, ...(d.archived !== undefined ? { archived: d.archived } : {}) });
-  const ready_fit_tier = fit ? readyFitTier({
+  const ready_fit_tier = fit ? fitTierFor(fit.search_rules)({
     title: fit.title, experience: fit.experience, match_pct: fit.match_pct,
     why_fit: fit.why_fit, gaps: fit.gaps, jd_text: fit.jd_text,
-  }, candidateYears(fit.candidate_experience ?? "")) : undefined;
+  }, fit.candidate_experience ?? "") : undefined;
   return NextResponse.json({ ok: true, ...d, ready_fit_tier });
 }
+
+export const GET = withUser(get);
+export const PATCH = withUser(patch);

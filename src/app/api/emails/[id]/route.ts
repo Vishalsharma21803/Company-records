@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { sql } from "@/lib/db";
+import { withUser } from "@/lib/with-user";
 export const dynamic = "force-dynamic";
 
 const ID = z.string().uuid();
 
 /** One email with everything the Gmail-style reader shows. */
-export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
+async function get(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!ID.safeParse(id).success) return NextResponse.json({ error: "Invalid email" }, { status: 400 });
   const [e] = await sql`select e.id,e.gmail_msgid,e.job_id,e.from_addr,e.from_name,e.to_addr,e.cc_addr,e.subject,e.snippet,e.body_text,e.body_html,e.attachments,
@@ -23,7 +24,7 @@ const P = z.object({
   category: z.enum(["action","update","receipt","noise"]).optional(),
 });
 
-export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function patch(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const p = P.safeParse(await req.json().catch(() => ({})));
   if (!ID.safeParse(id).success || !p.success) return NextResponse.json({ error: "Invalid update" }, { status: 400 });
@@ -39,3 +40,6 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     where id = ${id} returning id`;
   return r ? NextResponse.json({ ok: true }) : NextResponse.json({ error: "Not found" }, { status: 404 });
 }
+
+export const GET = withUser(get);
+export const PATCH = withUser(patch);

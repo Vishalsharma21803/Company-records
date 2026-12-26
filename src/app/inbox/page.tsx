@@ -1,10 +1,13 @@
 import { Suspense } from "react";
 import { InboxPage } from "@/components/Inbox";
 import { ToastProvider } from "@/components/ui";
+import { mailAccount } from "@/lib/mail-account";
 import { listJobs } from "@/lib/queries";
+import { slackLink, userPage } from "@/lib/user-page";
 
 export const dynamic = "force-dynamic";
 
-export default async function Page() {
-  return <ToastProvider><Suspense><InboxPage initial={await listJobs()} slackThread={process.env.SLACK_THREAD_URL} gmailAccount={process.env.GMAIL_ADDRESS} /></Suspense></ToastProvider>;
-}
+export default userPage(async (me) => {
+  const jobs = await listJobs(), account = await mailAccount();
+  return <ToastProvider><Suspense><InboxPage initial={jobs} slackThread={slackLink(me)} gmailAccount={account?.address} /></Suspense></ToastProvider>;
+});

@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { sql } from "@/lib/db";
-import { autofillAuth } from "@/lib/autofill-auth";
+import { withExtension } from "@/lib/with-user";
 /** Mark a job Applied from the extension, after Vishal submitted the form himself. Never moves a job backwards. */
-export async function POST(req: Request) {
-  const denied = await autofillAuth(req); if (denied) return denied;
+async function post(req: Request) {
   const p = z.object({ job_id: z.string().uuid(), page_url: z.string().max(2000).optional() }).safeParse(await req.json().catch(() => ({})));
   if (!p.success) return NextResponse.json({ error: "Invalid job" }, { status: 400 });
   const out = await sql.begin(async (tx) => {
@@ -19,3 +18,5 @@ export async function POST(req: Request) {
   });
   return out ? NextResponse.json(out) : NextResponse.json({ error: "Job not found" }, { status: 404 });
 }
+
+export const POST = withExtension(post);

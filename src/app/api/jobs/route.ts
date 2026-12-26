@@ -3,10 +3,11 @@ import { z } from "zod";
 import { sql } from "@/lib/db";
 import { listJobs, logEvent } from "@/lib/queries";
 import { detectPlatform, normalizeUrl, normCompany } from "@/lib/stages";
+import { withUser } from "@/lib/with-user";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+async function get() {
   return NextResponse.json(await listJobs());
 }
 
@@ -21,7 +22,7 @@ const AddSchema = z.object({
   notes: z.string().max(5000).optional(),
 });
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   const parsed = AddSchema.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
   const d = parsed.data;
@@ -37,3 +38,6 @@ export async function POST(req: Request) {
   await logEvent(job.id, "created", { source: "added manually" });
   return NextResponse.json({ id: job.id }, { status: 201 });
 }
+
+export const GET = withUser(get);
+export const POST = withUser(post);

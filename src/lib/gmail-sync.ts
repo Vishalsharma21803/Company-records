@@ -1,6 +1,7 @@
 import { ImapFlow, type FetchMessageObject } from "imapflow";
 import PostalMime from "postal-mime";
 import { sql } from "./db";
+import { mailAccount } from "./mail-account";
 import { matchJob, mailStage, triage } from "./gmail-rules";
 
 const MAX_SOURCE = 2_000_000;   // bytes read per message: enough for the full text/HTML of almost any job email
@@ -28,9 +29,9 @@ export async function parseMessage(source: Buffer) {
 }
 
 export async function syncGmail(opts: { days?: number; batchLimit?: number } = {}) {
-  const user = process.env.GMAIL_ADDRESS;
-  const pass = process.env.GMAIL_APP_PASSWORD?.replace(/\s/g, "");
-  if (!user || !pass) return null;
+  const account = await mailAccount();
+  if (!account) return null;
+  const { address: user, password: pass } = account;
   const batchLimit = Math.max(1, Math.min(100, opts.batchLimit ?? DEFAULT_BATCH_LIMIT));
   const [[last], companyRows, jobRows] = await Promise.all([
     sql`select value from meta where key='gmail_last_sync'`,

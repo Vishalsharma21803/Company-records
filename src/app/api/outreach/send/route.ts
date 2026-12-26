@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { sendOutreachEmail, SendError } from "@/lib/outreach";
+import { withUser } from "@/lib/with-user";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 const B = z.object({
@@ -12,7 +13,7 @@ const B = z.object({
   expected_mode: z.enum(["capture", "live"]).optional(),
   confirm_risky: z.boolean().optional(),
 });
-export async function POST(req: Request) {
+async function post(req: Request) {
   const p = B.safeParse(await req.json().catch(() => ({})));
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message || "Invalid request", code: "invalid" }, { status: 400 });
   try { return NextResponse.json(await sendOutreachEmail(p.data)); }
@@ -21,3 +22,5 @@ export async function POST(req: Request) {
     throw e;
   }
 }
+
+export const POST = withUser(post);

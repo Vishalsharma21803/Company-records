@@ -1,22 +1,23 @@
 import { NextResponse } from "next/server";
-import { schemaName, sql } from "@/lib/db";
+import { currentSchema, sql } from "@/lib/db";
 import { runCloudEmailTriage } from "@/lib/email-triage";
+import { withUser } from "@/lib/with-user";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-export async function POST() {
+async function post() {
   try {
     const [result] = await sql`
       with retried as (
-        update ${sql(schemaName)}.emails e set triage_state='pending', triaged_at=null
+        update ${sql(currentSchema())}.emails e set triage_state='pending', triaged_at=null
         where e.triage_state='failed' and nullif(btrim(e.body_text),'') is not null
-          and (e.job_id is null or exists(select 1 from ${sql(schemaName)}.jobs j where j.id=e.job_id and not j.archived))
+          and (e.job_id is null or exists(select 1 from ${sql(currentSchema())}.jobs j where j.id=e.job_id and not j.archived))
         returning id
       )
       select (select count(*)::int from retried) as retried,
-        (select count(*)::int from ${sql(schemaName)}.emails e where e.triage_state='pending'
-          and (e.job_id is null or exists(select 1 from ${sql(schemaName)}.jobs j where j.id=e.job_id and not j.archived))) as pending,
-        exists(select 1 from ${sql(schemaName)}.meta where key='email_triage_heartbeat'
+        (select count(*)::int from ${sql(currentSchema())}.emails e where e.triage_state='pending'
+          and (e.job_id is null or exists(select 1 from ${sql(currentSchema())}.jobs j where j.id=e.job_id and not j.archived))) as pending,
+        exists(select 1 from ${sql(currentSchema())}.meta where key='email_triage_heartbeat'
           and updated_at > now() - interval '70 seconds') as online
     `;
     let processed = 0;
@@ -35,3 +36,5 @@ export async function POST() {
     return NextResponse.json({ error: "Couldn’t queue email reviews. Try again." }, { status: 503 });
   }
 }
+
+export const POST = withUser(post);

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { sql } from "@/lib/db";
 import { logEvent } from "@/lib/queries";
 import { followUpDate } from "@/lib/followup";
+import { withUser } from "@/lib/with-user";
 
 const P = z.object({
   status: z.enum(["to_contact", "sent", "replied", "referred", "no_reply"]).optional(),
@@ -13,7 +14,7 @@ const P = z.object({
   email: z.string().trim().email("Enter a valid email").max(254).optional().or(z.literal("")),
 });
 
-export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function patch(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const p = P.safeParse(await req.json().catch(() => ({})));
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message || "Invalid update" }, { status: 400 });
@@ -37,3 +38,5 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   await logEvent(r.job_id, "referral", { name: r.name, status: r.status });
   return NextResponse.json({ ok: true, status: r.status, sent_at: r.sent_at, followup_at: r.followup_at });
 }
+
+export const PATCH = withUser(patch);

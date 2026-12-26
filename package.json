@@ -9,6 +9,8 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@react-pdf/renderer": "^4.9.2",
     "@types/nodemailer": "^8.0.2",
     "clsx": "^2.1.1",
     "imapflow": "^2.12.2",

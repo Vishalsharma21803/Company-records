@@ -1,5 +1,6 @@
 import JSZip from "jszip";
 import { sql } from "@/lib/db";
+import { withUser } from "@/lib/with-user";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -15,7 +16,7 @@ function toCsv(rows: Record<string, unknown>[]): string {
   return [cols.join(","), ...rows.map((r) => cols.map((c) => esc(r[c])).join(","))].join("\n");
 }
 
-export async function GET() {
+async function get() {
   const zip = new JSZip();
   const tables = {
     "jobs.csv": sql`select j.*, c.name as company from jobs j left join companies c on c.id = j.company_id order by j.created_at`,
@@ -37,3 +38,5 @@ export async function GET() {
     headers: { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="company-records-export-${stamp}.zip"` },
   });
 }
+
+export const GET = withUser(get);

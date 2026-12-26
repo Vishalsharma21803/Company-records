@@ -4,6 +4,8 @@ import { complete } from "./llm";
 import { GEMINI_FALLBACKS, PROVIDER_LABEL, allSettings, getAI, getProfile, isDot, providerKey, type Profile, type Provider } from "./settings";
 import { completeOnDot } from "./dot-queue";
 import { answerLimit } from "./answer-limits";
+import { mergeRules } from "./rules-schema";
+import { tenant } from "./tenant";
 
 export type Question = { id: string; question: string; max_length?: number | null; options?: string[] | null };
 export type Answer = { id: string; answer: string; warning?: string };
@@ -71,6 +73,16 @@ Rules:
 - Salary: give current CTC when asked for current; give expected CTC only when the question asks for expected salary. Write amounts the Indian way (e.g. "₹8,00,000 per annum (8 LPA)") unless the field clearly wants a bare number.
 - Output JSON only: {"answers":[{"id":"<question id>","answer":"<text>"}]}`;
 
+/** The owner's instructions stay as they are; the lines that are about him are left out for everyone else. */
+export function systemFor(owner: boolean, never: string[]): string {
+  if (owner) return SYSTEM;
+  return SYSTEM.split("\n").filter((l) => !/^- C\+\+ can be named/.test(l)).join("\n")
+    .replace(' Current location is Mohali, Punjab unless permanent/home address is explicitly asked.', "")
+    .replace('The resume facts contain a "Do Not Claim" list. Never say the candidate has used those skills. If a question asks about one, say honestly that he hasn\'t used it in production',
+      `Never say the candidate has used any of these: ${never.join(", ") || "(none listed)"}. If a question asks about one, say honestly that they haven't used it professionally`)
+    .replace('Write amounts the Indian way (e.g. "₹8,00,000 per annum (8 LPA)") unless the field clearly wants a bare number.', "Write the amount and currency as given in PROFILE unless the field clearly wants a bare number.");
+}
+
 export async function generateAnswers(jobId: string | null, questions: Question[], pageUrl?: string | null, options?: { retrySingle?: boolean; pageContext?: PageContext; manual?: boolean }): Promise<{ answers: Answer[]; provider: string; model: string; fallback?: string }> {
   if (!questions.length) return { answers: [], provider: "", model: "" };
   const blocked = new Map<string, string>();
@@ -92,7 +104,8 @@ export async function generateAnswers(jobId: string | null, questions: Question[
   const ctxJd = String(job?.jd_text ?? "").slice(0, 6000) || String(options?.pageContext?.jd_snippet ?? "").slice(0, 2500);
   const jobLabel = ctxTitle && ctxCompany ? `${ctxTitle} at ${ctxCompany}` : ctxCompany ? `role at ${ctxCompany}` : ctxTitle || "unknown (answer generally)";
   const limits = new Map(activeQuestions.map((q) => [q.id, answerLimit(q.question, q.max_length)]));
-  const system = `${SYSTEM}\n\nPROFILE\n${profileText(profile)}\n\nRESUME FACTS\n${profile.resume_facts.slice(0, 24000)}`;
+  const never = tenant().owner ? undefined : mergeRules(all.search_rules).skills_never;
+  const system = `${systemFor(tenant().owner, never ?? [])}\n\nPROFILE\n${profileText(profile)}\n\nRESUME FACTS\n${profile.resume_facts.slice(0, 24000)}`;
   const task = (extra = "") => `JOB: ${jobLabel}
 JOB DESCRIPTION:
 ${ctxJd || "(not available)"}
@@ -156,7 +169,7 @@ ${extra}`;
     if (text === undefined) return { id: q.id, answer: "", warning: "No exact option matched. Please choose it yourself." };
     const limit = limits.get(q.id)!;
     if (text.length > limit) return { id: q.id, answer: "", warning: `The draft exceeded ${limit} characters. Please write a shorter answer.` };
-    const v = dncViolations(text, q.question);
+    const v = dncViolations(text, q.question, never);
     if (v.length) return { id: q.id, answer: "", warning: `The draft may claim ${v.join(", ")}. Please review this field.` };
     return { id: q.id, answer: text };
   };

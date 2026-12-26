@@ -37,7 +37,7 @@ export function ReferralButton({ job, onPatch, onOpenDrawer }: {
           </div>
           {n === 0 && (
             <div className="text-sm text-slate-500 py-2">
-              No contact yet. Ask dot to find referrals for this company, or add someone yourself.
+              No contact yet. Ask your AI to find referrals for this company, or add someone yourself.
               <div className="mt-2"><Button size="sm" onClick={() => { setOpen(false); onOpenDrawer(); }}>Add a contact</Button></div>
             </div>
           )}

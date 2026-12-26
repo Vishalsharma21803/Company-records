@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
 import { logEvent } from "@/lib/queries";
+import { withUser } from "@/lib/with-user";
 
-export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function post(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const form = await req.formData().catch(() => null);
   const file = form?.get("file");
@@ -17,3 +18,5 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   await logEvent(id, "resume_added", { label, filename: file.name });
   return NextResponse.json({ id: r.id }, { status: 201 });
 }
+
+export const POST = withUser(post);
