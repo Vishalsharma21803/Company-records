@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { AlertCircle, Check, CheckCircle2, ChevronDown, ExternalLink, Mail, Search, Send, UserRound, UsersRound } from "lucide-react";
 import type { LinkedInItem, QueueItem, QueueState } from "@/lib/outreach";
 import { isAppliedStage } from "@/lib/stages";
+import { useAlumniLabel } from "./Me";
 import { Shell } from "./Shell";
 import { AddJobModal } from "./AddJobModal";
 import { SendAllEmailsDialog } from "./SendAllEmailsDialog";
@@ -18,13 +19,14 @@ const KIND: Record<string, string> = { recruiter: "Recruiter", hiring_manager: "
 const STAGE: Record<string, string> = { ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening", interview: "Interview", blocked: "Couldn't apply", rejected: "Rejected", ghosted: "Ghosted" };
 const OUTCOME: Record<string, string> = { replied: "Replied", referred: "Referred", no_reply: "No reply" };
 
-function followupBody(it: QueueItem, resumeLink: string) {
+function followupBody(it: QueueItem, resumeLink: string, sender: string) {
   const p = it.primary; const first = p.name.trim().split(/\s+/)[0];
   return `Hi ${first},\n\nI wanted to follow up on my application for the ${p.job_title} role at ${p.company}${p.job_url ? ` (${p.job_url})` : ""}. ` +
-    `I'm still very interested and would be glad to share more about my work.\n\n${resumeLink ? `My resume: ${resumeLink}\n\n` : ""}Thank you for your time.\n\nBest regards,\nVishal Sharma`;
+    `I'm still very interested and would be glad to share more about my work.\n\n${resumeLink ? `My resume: ${resumeLink}\n\n` : ""}Thank you for your time.\n\nBest regards,\n${sender}`;
 }
 
-export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Queue; slackThread?: string; resumeLink: string }) {
+export function OutreachPage({ initial, slackThread, resumeLink, sender }: { initial: Queue; slackThread?: string; resumeLink: string; sender: string }) {
+  const alumniLabel = useAlumniLabel();
   const toast = useToast();
   const [q, setQ] = useState(initial);
   const [tab, setTab] = useState<QueueState | "send">("send");
@@ -79,7 +81,7 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
         seenJobKind.add(jk);
         targets.push({
           referral_id: p.id, kind: "first", name: p.name, email: p.email!, email_status: p.email_status,
-          subject: p.subject || `Application for ${p.job_title} – Vishal Sharma`, body: p.message || "",
+          subject: p.subject || `Application for ${p.job_title} – ${sender}`, body: p.message || "",
           attachment: p.resume_filename, company: p.company, job_title: p.job_title,
           job_stage: p.stage, applied_at: p.applied_at, job_url: p.job_url,
         });
@@ -91,14 +93,14 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
         if (!p.resume_filename) { skippedMissingResume++; continue; }
         targets.push({
           referral_id: p.id, kind: "followup", name: p.name, email: p.email, email_status: p.email_status,
-          subject: `Re: ${p.subject || `Application for ${p.job_title}`}`, body: followupBody(i, resumeLink),
+          subject: `Re: ${p.subject || `Application for ${p.job_title}`}`, body: followupBody(i, resumeLink, sender),
           attachment: p.resume_filename, company: p.company, job_title: p.job_title,
           job_stage: p.stage, applied_at: p.applied_at, job_url: p.job_url,
         });
       }
     }
     return { targets, skippedSameJob, skippedMissingResume, skippedEmptyMessage };
-  }, [channel, tab, shown, resumeLink]);
+  }, [channel, tab, shown, resumeLink, sender]);
 
   return (
     <Shell onAdd={() => setAdding(true)} slackThread={slackThread}>
@@ -166,7 +168,7 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
                       <UserRound className="size-4 text-slate-400" />{p.name}
                       <PriorityBadge priority={i.priority} />
                       <span className="rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600 ring-1 ring-slate-200">{KIND[i.kind] ?? i.kind}</span>
-                      {p.is_alumni && <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800 ring-1 ring-amber-200">LPU alumni</span>}
+                      {p.is_alumni && <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800 ring-1 ring-amber-200">{alumniLabel}</span>}
                       {i.outcome && <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-800">{OUTCOME[i.outcome]}</span>}
                     </p>
                     <p className="text-xs text-slate-500">{p.title ? `${p.title} · ` : ""}<b className="text-slate-700">{p.company}</b></p>
@@ -198,10 +200,10 @@ export function OutreachPage({ initial, slackThread, resumeLink }: { initial: Qu
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {canEmailFirst && <Button size="sm" variant="primary" data-testid="send-email" onClick={() => setSending({ referral_id: p.id, kind: "first", name: p.name, email: p.email!, email_status: p.email_status,
-                      subject: p.subject || `Application for ${p.job_title} – Vishal Sharma`, body: p.message || "", attachment: p.resume_filename, company: p.company, job_title: p.job_title,
+                      subject: p.subject || `Application for ${p.job_title} – ${sender}`, body: p.message || "", attachment: p.resume_filename, company: p.company, job_title: p.job_title,
                       job_stage: p.stage, applied_at: p.applied_at, job_url: p.job_url })}><Mail className="size-3.5" />Send email</Button>}
                     {canFollowup && <Button size="sm" variant="primary" data-testid="send-followup" onClick={() => setSending({ referral_id: p.id, kind: "followup", name: p.name, email: p.email!, email_status: p.email_status,
-                      subject: `Re: ${p.subject || `Application for ${p.job_title}`}`, body: followupBody(i, resumeLink), attachment: p.resume_filename, company: p.company, job_title: p.job_title,
+                      subject: `Re: ${p.subject || `Application for ${p.job_title}`}`, body: followupBody(i, resumeLink, sender), attachment: p.resume_filename, company: p.company, job_title: p.job_title,
                       job_stage: p.stage, applied_at: p.applied_at, job_url: p.job_url })}><Mail className="size-3.5" />Send follow-up</Button>}
                     {i.state === "to_send" && <Button size="sm" data-testid="mark-sent" onClick={() => setStatus(i.ids, "sent", `Marked sent to ${p.name} · follow-up in 5 business days`)}><Check className="size-3.5" />Mark sent</Button>}
                     {(i.state === "waiting" || i.state === "followup") && <>

@@ -1,4 +1,6 @@
 import { sql } from "./db";
+import { mergeRules } from "./rules-schema";
+import { tenant } from "./tenant";
 import { candidateYears, readyFitTier } from "./ready-fit";
 
 export type JobRow = {
@@ -22,6 +24,13 @@ export type JobRow = {
   ready_fit_tier: number;
 };
 
+/** How well a job fits the signed-in user: the owner by his stack, everyone else by their own search rules. */
+export function fitTierFor(searchRules: unknown) {
+  const rules = tenant().owner ? null : mergeRules(searchRules);
+  const own = rules ? { roles: rules.roles, seniorOk: rules.seniority.some((s) => s === "senior" || s === "lead") } : undefined;
+  return (job: Parameters<typeof readyFitTier>[0], experience: string) => readyFitTier(job, rules ? rules.experience_total_months / 12 : candidateYears(experience), own);
+}
+
 export async function listJobs(): Promise<JobRow[]> {
   const rows = await sql`
     select j.id, coalesce(c.name, '—') as company, j.company_id, j.title, j.platform, j.url, j.apply_url, j.location, j.work_mode,
@@ -31,6 +40,7 @@ export async function listJobs(): Promise<JobRow[]> {
       j.source, j.apply_route, j.requisition_key, j.open_status, j.open_evidence, j.open_checked_at, j.fit_status, j.experience_status,
       j.experience_evidence, j.skills_matched, j.skills_total, coalesce(j.verify_reasons, '{}') as verify_reasons, j.lead_url, coalesce(j.also_on, '[]') as also_on, j.outreach_status,
       (select value->>'total_experience' from app_settings where key = 'profile') as candidate_experience,
+      (select value from app_settings where key = 'search_rules') as search_rules,
       coalesce((select json_agg(json_build_object('id', r.id, 'label', r.label, 'filename', r.filename, 'created_at', r.created_at,
         'base_score', r.base_score, 'tailored_score', r.tailored_score, 'reviewer_decision', r.reviewer_decision,
         'report', r.report,
@@ -52,10 +62,11 @@ export async function listJobs(): Promise<JobRow[]> {
       (select count(*) from emails e where e.job_id = j.id)::int as email_count
     from jobs j left join companies c on c.id = j.company_id
     order by j.archived, coalesce(j.priority, 9), j.created_at desc`;
+  const tierOf = fitTierFor(rows[0]?.search_rules);
   return rows.map((r) => {
-    const { jd_text, candidate_experience, ...fields } = r;
+    const { jd_text, candidate_experience, search_rules: _rules, ...fields } = r; // eslint-disable-line @typescript-eslint/no-unused-vars
     const job = fields as unknown as JobRow;
-    const tier = readyFitTier({ ...job, jd_text: jd_text as string | null }, candidateYears(String(candidate_experience ?? "")));
+    const tier = tierOf({ ...job, jd_text: jd_text as string | null }, String(candidate_experience ?? ""));
     const o: Record<string, unknown> = { ...fields, ready_fit_tier: tier };
     for (const k of Object.keys(o)) if (o[k] instanceof Date) o[k] = (o[k] as Date).toISOString();
     return o;

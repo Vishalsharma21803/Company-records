@@ -4,6 +4,7 @@ import { useState } from "react";
 import { AlertCircle, ArrowUpRight, CheckCircle2, ChevronDown, ExternalLink, Search } from "lucide-react";
 import type { LinkedInItem, LinkedInStep } from "@/lib/outreach";
 import { isAppliedStage } from "@/lib/stages";
+import { useAlumniLabel } from "./Me";
 import { Button, copyText, cx, fmtDate, inputCls, useToast } from "./ui-extra";
 import { PriorityBadge, PrioritySelect, type PriorityFilter } from "./OutreachPriority";
 
@@ -35,6 +36,7 @@ function queue(item: LinkedInItem): Queue {
 }
 
 export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; reload: () => Promise<void> }) {
+  const alumniLabel = useAlumniLabel();
   const toast = useToast();
   const [tab, setTab] = useState<Queue>("new");
   const [contactType, setContactType] = useState<ContactType>("all");
@@ -117,7 +119,7 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
                   <p className="flex flex-wrap items-center gap-2 font-semibold">{p.name}
                     <PriorityBadge priority={item.priority} />
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{isReferral ? "Referral contact" : "Hiring contact"}</span>
-                    {p.is_alumni && <span className="text-xs font-medium text-amber-700">LPU alumni</span>}
+                    {p.is_alumni && <span className="text-xs font-medium text-amber-700">{alumniLabel}</span>}
                   </p>
                   <p className="text-sm text-slate-600">{[p.title, p.company].filter(Boolean).join(" · ")}</p>
                   <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600" data-testid="item-jobs">

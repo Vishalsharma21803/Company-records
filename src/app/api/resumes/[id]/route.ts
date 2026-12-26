@@ -1,6 +1,7 @@
 import { sql } from "@/lib/db";
+import { withUser } from "@/lib/with-user";
 
-export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function get(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) return new Response("Not found", { status: 404 });
   const [r] = await sql`select filename, pdf from resumes where id = ${id}`;
@@ -14,3 +15,5 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     },
   });
 }
+
+export const GET = withUser(get);

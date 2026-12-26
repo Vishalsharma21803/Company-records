@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { sql } from "./db";
 import { encrypt, decrypt } from "./crypto-box";
+import { tenant } from "./tenant";
 import type { DotProvider, Reasoning } from "./settings";
 
 const ENGINE: Record<DotProvider, string> = { "dot-claude": "claude", "dot-codex": "codex", "dot-antigravity": "antigravity" };
@@ -12,6 +13,7 @@ const ENGINE: Record<DotProvider, string> = { "dot-claude": "claude", "dot-codex
  * Returns the text and the dot provider that actually answered (the worker may switch engines).
  */
 export async function completeOnDot(provider: DotProvider, model: string, system: string, task: string, reasoning: Reasoning, waitMs = 36_000): Promise<{ text: string; provider: DotProvider }> {
+  if (!tenant().owner) throw new Error("this choice is only for the dashboard owner. Add your own key in Settings");
   if (!process.env.DOT_QUEUE_SECRET) throw new Error("dot computer isn’t configured");
   const id = randomUUID();
   const waitFor = Math.max(8_000, Math.min(36_000, waitMs));

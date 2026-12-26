@@ -1,0 +1,14 @@
+{
+  "name": "company-records",
+  "description": "Job search tools that work with the Company Records dashboard",
+  "owner": {
+    "name": "Company Records"
+  },
+  "plugins": [
+    {
+      "name": "job-hunt",
+      "source": "./plugins/job-hunt",
+      "description": "Find jobs that fit you, track them on your own dashboard, tailor résumés and prepare outreach. Works for any field of work."
+    }
+  ]
+}

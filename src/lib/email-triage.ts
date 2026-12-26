@@ -1,7 +1,8 @@
 // Shared AI email triage logic + Vercel cloud fallback when dot's worker is offline (17 Dec).
 // Never prints email bodies or API keys. Uses FOR UPDATE SKIP LOCKED so dot and cloud fallback never double-process a row.
-import { schemaName, sql } from "./db";
-import { GEMINI_FALLBACKS, providerKey } from "./settings";
+import { currentSchema, sql } from "./db";
+import { GEMINI_FALLBACKS, getProfile, providerKey } from "./settings";
+import { tenant } from "./tenant";
 import { normCompany } from "./stages";
 
 export const TRIAGE_CATEGORIES = ["action", "update", "receipt", "noise"] as const;
@@ -35,6 +36,14 @@ company_name: employer name if the email is about a job application (e.g. "WEINT
 summary: one plain sentence (max 160 characters) saying what they want from him or what happened. For noise, give a short 3–8 word reason (e.g. "LinkedIn job alert digest" or "OTP verification email").
 due: the deadline or interview date/time exactly as stated (keep the time zone), else null.
 link: the single most useful URL for the action (test link, scheduling link, portal, form), copied exactly from the LINKS list, else null.`;
+
+/** The owner's instructions stay as they are. Everyone else's name their own person and assume no field of work. */
+export async function triageSystem(): Promise<string> {
+  if (tenant().owner) return TRIAGE_SYSTEM;
+  const name = (await getProfile()).full_name.trim().replace(/\s+/g, " ").slice(0, 80) || "the candidate";
+  return TRIAGE_SYSTEM.replace("Vishal Sharma, a software engineer applying for jobs in India", `${name}, who is applying for jobs`)
+    .replace(/\bVishal\b/g, "the candidate").replace("one of his job applications", "one of their job applications").replace("want from him", "want from the candidate");
+}
 
 export type TriageEmailInput = {
   id: string; from_name: string | null; from_addr: string | null; received_at: string | Date | null;
@@ -99,14 +108,14 @@ export function storageForCategory(category: TriageCategory, bodyText: string | 
   return { bodyText: bodyText ? bodyText.slice(0, 2000) : bodyText, bodyHtml: null };
 }
 
-async function callGeminiTriage(task: string, apiKey: string): Promise<string> {
+async function callGeminiTriage(task: string, apiKey: string, system: string): Promise<string> {
   for (const model of GEMINI_FALLBACKS) {
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
       signal: AbortSignal.timeout(15_000),
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: TRIAGE_SYSTEM }] },
+        systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: "user", parts: [{ text: task }] }],
         generationConfig: { responseMimeType: "application/json", temperature: 0 },
       }),
@@ -120,7 +129,7 @@ async function callGeminiTriage(task: string, apiKey: string): Promise<string> {
 }
 
 export async function isDotTriageOnline(): Promise<boolean> {
-  const [row] = await sql`select exists(select 1 from ${sql(schemaName)}.meta where key='email_triage_heartbeat' and updated_at > now() - interval '70 seconds') as online`;
+  const [row] = await sql`select exists(select 1 from ${sql(currentSchema())}.meta where key='email_triage_heartbeat' and updated_at > now() - interval '70 seconds') as online`;
   return Boolean(row?.online);
 }
 
@@ -139,7 +148,7 @@ export async function runCloudEmailTriage(opts: {
 } = {}): Promise<{ ran: boolean; engine: "dot" | "cloud-gemini" | "none"; processed: number; failed: number; remaining: number }> {
   const limit = Math.max(1, Math.min(20, opts.limit ?? 8));
   if (!opts.force && await isDotTriageOnline()) {
-    const [{ pending }] = await sql`select count(*)::int as pending from ${sql(schemaName)}.emails where triage_state='pending'`;
+    const [{ pending }] = await sql`select count(*)::int as pending from ${sql(currentSchema())}.emails where triage_state='pending'`;
     return { ran: false, engine: "dot", processed: 0, failed: 0, remaining: pending };
   }
 
@@ -147,12 +156,13 @@ export async function runCloudEmailTriage(opts: {
   if (!judgeFn) {
     const key = await providerKey("gemini");
     if (!key) {
-      const [{ pending }] = await sql`select count(*)::int as pending from ${sql(schemaName)}.emails where triage_state='pending'`;
+      const [{ pending }] = await sql`select count(*)::int as pending from ${sql(currentSchema())}.emails where triage_state='pending'`;
       return { ran: false, engine: "none", processed: 0, failed: 0, remaining: pending };
     }
+    const system = await triageSystem();
     judgeFn = async (e: TriageEmailInput) => {
       const links = extractTriageLinks(e.body_html || "", e.body_text || "");
-      const raw = await callGeminiTriage(buildTriageTask(e), key);
+      const raw = await callGeminiTriage(buildTriageTask(e), key, system);
       return parseTriageVerdict(raw, links);
     };
   }
@@ -161,8 +171,8 @@ export async function runCloudEmailTriage(opts: {
   const claimed = await sql.begin(async (tx) => {
     const rows = await tx`
       with picked as (
-        select e.id from ${sql(schemaName)}.emails e
-        left join ${sql(schemaName)}.jobs j on j.id=e.job_id
+        select e.id from ${sql(currentSchema())}.emails e
+        left join ${sql(currentSchema())}.jobs j on j.id=e.job_id
         where e.triage_state='pending' and e.body_text is not null
           and (e.triaged_at is null or e.triaged_at < now() - interval '2 minutes')
           and (j.id is null or not j.archived)
@@ -170,21 +180,21 @@ export async function runCloudEmailTriage(opts: {
         limit ${limit}
         for update of e skip locked
       )
-      update ${sql(schemaName)}.emails e set triaged_at=now()
+      update ${sql(currentSchema())}.emails e set triaged_at=now()
       from picked where e.id = picked.id
       returning e.id, e.job_id, e.from_addr, e.from_name, e.subject, e.snippet, e.body_text, e.body_html, e.received_at`;
     return rows;
   });
 
   if (!claimed.length) {
-    const [{ pending }] = await sql`select count(*)::int as pending from ${sql(schemaName)}.emails where triage_state='pending'`;
+    const [{ pending }] = await sql`select count(*)::int as pending from ${sql(currentSchema())}.emails where triage_state='pending'`;
     return { ran: false, engine: "cloud-gemini", processed: 0, failed: 0, remaining: pending };
   }
 
   // Fetch company + active job lookup once for AI company_name linking.
   const [companyRows, jobRows] = await Promise.all([
-    sql`select id, name from ${sql(schemaName)}.companies`,
-    sql`select id, company_id, title from ${sql(schemaName)}.jobs where not archived`,
+    sql`select id, name from ${sql(currentSchema())}.companies`,
+    sql`select id, company_id, title from ${sql(currentSchema())}.jobs where not archived`,
   ]);
   const jobById = new Map(jobRows.map((j) => [String(j.id), j]));
   const compById = new Map(companyRows.map((c) => [String(c.id), String(c.name)]));
@@ -231,7 +241,7 @@ export async function runCloudEmailTriage(opts: {
 
         await sql.begin(async (tx) => {
           const [updated] = await tx`
-            update ${sql(schemaName)}.emails set
+            update ${sql(currentSchema())}.emails set
               job_id = coalesce(job_id, ${linkedJobId}::uuid),
               category = ${v.category},
               summary = ${v.summary || null},
@@ -246,28 +256,28 @@ export async function runCloudEmailTriage(opts: {
             where id = ${row.id} and triage_state = 'pending'
             returning id, job_id, received_at`;
           if (!updated?.job_id || !["action", "update"].includes(v.category) || !["interview", "assessment", "take_home", "offer", "rejection"].includes(v.kind)) return;
-          const [job] = await tx`select stage, applied_at from ${sql(schemaName)}.jobs where id=${updated.job_id} and not archived for update`;
+          const [job] = await tx`select stage, applied_at from ${sql(currentSchema())}.jobs where id=${updated.job_id} and not archived for update`;
           if (!job) return;
           if (job.applied_at && updated.received_at && new Date(updated.received_at as string | Date).getTime() < new Date(job.applied_at as string | Date).getTime() - 86400000) return;
           const next = triageNextStage(String(job.stage), v.kind);
           if (!next) return;
-          await tx`update ${sql(schemaName)}.jobs set stage=${next}, updated_at=now() where id=${updated.job_id}`;
-          await tx`insert into ${sql(schemaName)}.events(job_id,actor,type,detail) values(${updated.job_id},'gmail','stage',${tx.json({ from: String(job.stage), to: next, by: "cloud email triage (Gemini)", summary: v.summary })})`;
+          await tx`update ${sql(currentSchema())}.jobs set stage=${next}, updated_at=now() where id=${updated.job_id}`;
+          await tx`insert into ${sql(currentSchema())}.events(job_id,actor,type,detail) values(${updated.job_id},'gmail','stage',${tx.json({ from: String(job.stage), to: next, by: "cloud email triage (Gemini)", summary: v.summary })})`;
         });
         processed++;
       } catch {
         // Release lease immediately so dot or next fallback retry can process it; never hide/drop.
-        await sql`update ${sql(schemaName)}.emails set triaged_at=null where id=${row.id} and triage_state='pending'`.catch(() => {});
+        await sql`update ${sql(currentSchema())}.emails set triaged_at=null where id=${row.id} and triage_state='pending'`.catch(() => {});
         failed++;
       }
     }));
   }
 
   if (processed > 0) {
-    await sql`insert into ${sql(schemaName)}.meta(key,value) values ('email_triage_cloud_at', ${new Date().toISOString()})
+    await sql`insert into ${sql(currentSchema())}.meta(key,value) values ('email_triage_cloud_at', ${new Date().toISOString()})
       on conflict (key) do update set value=excluded.value, updated_at=now()`.catch(() => {});
   }
 
-  const [{ pending }] = await sql`select count(*)::int as pending from ${sql(schemaName)}.emails where triage_state='pending'`;
+  const [{ pending }] = await sql`select count(*)::int as pending from ${sql(currentSchema())}.emails where triage_state='pending'`;
   return { ran: true, engine: "cloud-gemini", processed, failed, remaining: pending };
 }

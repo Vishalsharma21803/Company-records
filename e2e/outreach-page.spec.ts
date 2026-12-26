@@ -298,6 +298,8 @@ test("P10 email-first: priority tag and filter, referral emails only to confirme
 });
 
 test("P11 Outreach clearly shows job title and Applied vs Not-applied status, and warns before emailing unapplied jobs", async ({ page }) => {
+  const sql = db(); // other specs mark Riya as sent or replied; this one starts with her still to be written to
+  try { await sql`update referrals set status='to_contact', sent_at=null, followup_at=null where name='Riya Recruiter'`; } finally { await sql.end(); }
   await login(page);
   await page.goto("/outreach");
 

@@ -1,0 +1,9 @@
+{
+  "name": "job-hunt",
+  "version": "1.0.0",
+  "description": "Find jobs that fit you, track them on your own dashboard, tailor résumés and prepare outreach. Works for any field of work.",
+  "author": {
+    "name": "Company Records"
+  },
+  "mcpServers": "./.claude-plugin/mcp.json"
+}

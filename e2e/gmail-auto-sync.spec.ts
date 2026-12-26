@@ -105,6 +105,8 @@ test("Full-AI Inbox never drops WEINTERN/5D VDC/Cisco/Promotions and cloud fallb
 
   const { matchJob } = await import("../src/lib/gmail-rules");
   const { runCloudEmailTriage } = await import("../src/lib/email-triage");
+  const { runAs } = await import("../src/lib/tenant"); // code called directly has to say whose data it works on
+  const asOwner = <T,>(fn: () => Promise<T>) => runAs({ owner: true, userId: null, username: "test-owner", schema }, fn);
 
   // 1. matchJob enriches without ever dropping any INBOX email (WEINTERN, 5D VDC, Cisco jobalerts, Promotions).
   const companies = [
@@ -137,7 +139,7 @@ test("Full-AI Inbox never drops WEINTERN/5D VDC/Cisco/Promotions and cloud fallb
     const [noise] = await db`insert into emails(gmail_msgid,from_addr,subject,snippet,body_text,body_html,received_at,kind,needs_review,category,triage_state)
       values ('test-cloud-noise','promo@shop.example','50% off','Huge sale',${"x".repeat(3000)},'<html>big promo html</html>',now(),'other',true,'action','pending') returning id`;
 
-    const res = await runCloudEmailTriage({
+    const res = await asOwner(() => runCloudEmailTriage({
       limit: 5,
       judgeFn: async (e) => {
         if (e.from_addr === "hr@weintern.online") {
@@ -145,7 +147,7 @@ test("Full-AI Inbox never drops WEINTERN/5D VDC/Cisco/Promotions and cloud fallb
         }
         return { category: "noise", kind: "other", company_name: null, summary: "Promotional sale email.", due: null, link: null };
       },
-    });
+    }));
     expect(res.ran).toBe(true);
     expect(res.processed).toBeGreaterThanOrEqual(2);
 
@@ -164,7 +166,7 @@ test("Full-AI Inbox never drops WEINTERN/5D VDC/Cisco/Promotions and cloud fallb
 
     // 3. When dot's heartbeat IS fresh, cloud fallback defers to dot.
     await db`insert into meta(key, value) values ('email_triage_heartbeat', 'idle') on conflict (key) do update set value='idle', updated_at=now()`;
-    const skipped = await runCloudEmailTriage({ limit: 5, judgeFn: async () => { throw new Error("must not run while dot online"); } });
+    const skipped = await asOwner(() => runCloudEmailTriage({ limit: 5, judgeFn: async () => { throw new Error("must not run while dot online"); } }));
     expect(skipped.ran).toBe(false);
     expect(skipped.engine).toBe("dot");
   } finally {

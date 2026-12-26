@@ -13,6 +13,18 @@ Built with **Next.js 15 · TypeScript · Tailwind CSS v4 · Supabase Postgres**,
 - **Settings → Job scraping:** pick Treg (default) or Bright Data for each job board, switch boards and extra sources on or off, and choose the Treg key. The dot scraper reads this (`app_settings.scraper`) at the start of every run and writes Bright Data status and Treg balances back (`app_settings.scraper_health`). A board set to Bright Data never switches to Treg on its own; if Bright Data is down it is skipped and reported. The Sources page labels each board with its current provider.
 - Nothing is hard-deleted (archive + restore), and every change is written to the timeline.
 
+## More than one person, each with their own AI
+- **Accounts:** the owner keeps the login in the environment variables. **Settings → People** makes one-time invite links. Every other person gets a private database schema, and a query without a signed-in person fails instead of reading somebody's data.
+- **Own keys only:** nobody but the owner can use the server's AI keys, Gmail, Slack link or dot queue.
+- **Search rules:** Settings → Search rules (roles, skills, places, pay, limits), with history and undo. The person's AI can change them too. No PR needed.
+- **AI connection:** `/api/mcp` with a token from Settings → Connect your AI. The [job-hunt plugin](plugins/job-hunt/README.md) runs the search on the person's own computer from Claude Code, Codex or Antigravity.
+- **Instruction box:** write what you want done in the dashboard; your AI picks it up.
+
+Design, decisions and test results: [docs/platform-plan.md](docs/platform-plan.md).
+
+### Turning it on (once)
+As the database owner: apply `db/migrations/013_platform_features.sql` to the tracker schema, then run `node scripts/platform-migrate.mjs`. Run that script again after any later table change, so private workspaces get it too. Until this is done the dashboard works as before and the new Settings sections say they aren't set up.
+
 ## Environment variables
 | Name | Purpose |
 |---|---|
@@ -53,6 +65,8 @@ Apply `db/migrations/010_discovery_v4.sql` (additive: new nullable job and conta
 npm run build
 npx playwright test          # 19 end-to-end tests against an isolated `test` schema (reseeded each run)
 python worker/tests/test_gmail_rules.py
+npm run test:plugin          # the plugin's search engine: no network, no keys
+npm run test:platform        # accounts, data separation, AI tools and new screens on a `test_plat` schema
 ```
 
 ## Worker (runs outside Vercel)

@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
 import { hasCloudTriageKey } from "@/lib/email-triage";
+import { withUser } from "@/lib/with-user";
 export const dynamic = "force-dynamic";
 
 /** Inbox list (no bodies). Sections are worked out in the browser from category/done_at/job_id. */
-export async function GET() {
+async function get() {
   const [[inbox], cloudFallbackReady] = await Promise.all([
     sql`
     with visible as (
@@ -33,3 +34,5 @@ export async function GET() {
     reviewing: inbox.reviewing, cloudActive: inbox.cloud_active, cloudFallbackReady,
   });
 }
+
+export const GET = withUser(get);

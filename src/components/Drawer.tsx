@@ -1,4 +1,5 @@
 "use client";
+import { useAlumniLabel, useMe } from "./Me";
 import { useEffect, useState } from "react";
 import { Archive, ArchiveRestore, ArrowUpRight, Copy, ExternalLink, FileDown, Loader2, Mail, Pencil, Plus, Upload, X } from "lucide-react";
 import { STAGES, verifyReasons } from "@/lib/stages";
@@ -40,6 +41,7 @@ export function Drawer({ job, onClose, onPatch, onPatchReferral, reload }: {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [notes, setNotes] = useState(job.notes ?? "");
   const [jd, setJd] = useState("");
+  const { owner } = useMe();
   const toast = useToast();
 
   const loadDetail = async () => {
@@ -94,7 +96,7 @@ export function Drawer({ job, onClose, onPatch, onPatchReferral, reload }: {
         <div className="flex-1 overflow-y-auto px-6 py-5 scrollbar-thin">
           {tab === "Overview" && (() => {
             const curResume = job.resumes[0];
-            const isTailored = Boolean(curResume && (/tailor/i.test(curResume.label) || (curResume.filename && curResume.filename !== "vishal_sharma_resume.pdf")));
+            const isTailored = Boolean(curResume && (/tailor/i.test(curResume.label) || (curResume.filename && curResume.filename !== "vishal_sharma_resume.pdf" && !/^(base|original)/i.test(curResume.label))));
             return (
             <div className="space-y-5">
               <div data-testid="drawer-resume-banner"
@@ -144,7 +146,7 @@ export function Drawer({ job, onClose, onPatch, onPatchReferral, reload }: {
               </div>
               <EditText label="Apply link" value={job.apply_url} onSave={(v) => patch({ apply_url: v || null }, "Saved")} />
               {job.why_fit && <Info label="Why it fits">{job.why_fit}</Info>}
-              {job.gaps && <Info label="Gaps / notes from dot" tone="amber">{job.gaps}</Info>}
+              {job.gaps && <Info label={owner ? "Gaps / notes from dot" : "Gaps"} tone="amber">{job.gaps}</Info>}
               {job.resume_plan && <Info label="Resume plan">{job.resume_plan}</Info>}
               <Field label="Your notes">
                 <textarea data-testid="notes" className={cx(inputCls, "min-h-28")} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Recruiter name, salary discussed, interview prep…" />
@@ -286,6 +288,7 @@ function MessageBlock({ label, meta, text, testid, children }: { label: string; 
 }
 
 function ContactCard({ job, r, onPatchReferral }: { job: JobRow; r: Contact; onPatchReferral: PatchRef }) {
+  const alumniLabel = useAlumniLabel();
   const toast = useToast();
   const hiring = r.kind !== "referral";
   const subject = r.subject || `Application: ${job.title} at ${job.company}`;
@@ -314,7 +317,7 @@ function ContactCard({ job, r, onPatchReferral }: { job: JobRow; r: Contact; onP
           <div className="flex flex-wrap items-center gap-1.5">
             <p className="font-semibold">{r.name}</p>
             <span className="rounded-full bg-white px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600 ring-1 ring-slate-200">{KIND_LABEL[r.kind] ?? r.kind}</span>
-            {r.is_alumni && <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800 ring-1 ring-amber-200" data-testid="alumni-badge">LPU alumni</span>}
+            {r.is_alumni && <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800 ring-1 ring-amber-200" data-testid="alumni-badge">{alumniLabel}</span>}
             {r.tenure_months != null && <span className="text-[11px] text-slate-500">{r.tenure_months < 12 ? `${r.tenure_months} mo` : `${(r.tenure_months / 12).toFixed(1)} yrs`} at {job.company}</span>}
           </div>
           {r.title && <p className="text-xs text-slate-500">{r.title}</p>}

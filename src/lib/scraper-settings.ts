@@ -13,6 +13,8 @@ export const BOARD_LABEL: Record<Board, string> = {
 
 export const EXTRA_SOURCES = ["hirist", "ats", "linkedin_posts", "hirebase", "google", "himalayas", "gmail_alerts", "jobspipe_v4", "reddit", "hiringcafe", "global"] as const;
 export type ExtraSource = (typeof EXTRA_SOURCES)[number];
+/** Sources the plugin can search. The others need the owner's own setup. */
+export const PLUGIN_SOURCES: readonly ExtraSource[] = ["ats", "himalayas", "global", "hirist", "google", "hirebase"];
 export const EXTRA_LABEL: Record<ExtraSource, { name: string; via: string }> = {
   hirist: { name: "Hirist", via: "Treg" },
   ats: { name: "Company job boards (ATS watchlist)", via: "Free public feeds" },
@@ -47,9 +49,13 @@ export const DEFAULT_SCRAPER: ScraperSettings = {
   sources: Object.fromEntries(EXTRA_SOURCES.map((s) => [s, s !== "hiringcafe" && s !== "global"])) as Record<ExtraSource, boolean>,
 };
 
+/** A new person starts with the free sources and the job boards; the ones that cost more per good job are off. */
+export const DEFAULT_PLUGIN_SOURCES: readonly ExtraSource[] = ["ats", "himalayas", "global", "google"];
+
 /** Same rules as the scraper's providers.merge: unknown or invalid values fall back to the defaults (Treg). */
-export function mergeScraper(saved: unknown): ScraperSettings {
+export function mergeScraper(saved: unknown, owner = true): ScraperSettings {
   const out: ScraperSettings = JSON.parse(JSON.stringify(DEFAULT_SCRAPER));
+  if (!owner) for (const x of EXTRA_SOURCES) out.sources[x] = DEFAULT_PLUGIN_SOURCES.includes(x);
   if (!saved || typeof saved !== "object") return out;
   const s = saved as Partial<ScraperSettings>;
   if (s.default_provider === "treg" || s.default_provider === "brightdata") out.default_provider = s.default_provider;
@@ -62,7 +68,7 @@ export function mergeScraper(saved: unknown): ScraperSettings {
   }
   for (const x of EXTRA_SOURCES) {
     const v = (s.sources as Record<string, unknown> | undefined)?.[x];
-    if (typeof v === "boolean") out.sources[x] = v;
+    if (typeof v === "boolean") out.sources[x] = v && (owner || PLUGIN_SOURCES.includes(x));
   }
   return out;
 }

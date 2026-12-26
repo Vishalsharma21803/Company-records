@@ -8,8 +8,11 @@ if (!process.env.BASE_URL) {
   process.env.DOT_QUEUE_SECRET ||= "synthetic-queue-secret-test-database-only";
 }
 
+const PORT = process.env.E2E_PORT || "3100"; // parts of the suite can run side by side, each with its own port and E2E_DB_SCHEMA
+
 export default defineConfig({
   testDir: "./e2e",
+  testIgnore: /e2e\/platform\//, // separate server and schema: playwright.platform.config.ts
   fullyParallel: false,
   workers: 1,
   retries: 0,
@@ -17,11 +20,11 @@ export default defineConfig({
   expect: { timeout: 25_000 },
   reporter: [["list"]],
   globalSetup: "./e2e/global-setup.ts",
-  use: { baseURL: process.env.BASE_URL || "http://localhost:3100", trace: "retain-on-failure", screenshot: "only-on-failure" },
+  use: { baseURL: process.env.BASE_URL || `http://localhost:${PORT}`, trace: "retain-on-failure", screenshot: "only-on-failure" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 }, permissions: ["clipboard-read", "clipboard-write"] } }],
   webServer: process.env.BASE_URL ? undefined : {
-    command: "npx next start -p 3100",
-    url: "http://localhost:3100/login",
+    command: `npx next start -p ${PORT}`,
+    url: `http://localhost:${PORT}/login`,
     reuseExistingServer: false,
     timeout: 60_000,
     env: {

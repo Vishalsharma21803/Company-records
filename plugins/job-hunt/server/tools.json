@@ -1,0 +1,1681 @@
+[
+ {
+  "name": "get_started",
+  "description": "Call this first in any job-search conversation. Shows whether setup is finished, what is waiting, and what to do next.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {}
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_playbook",
+  "description": "How to do one part of the work properly. Read the matching topic before doing it.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {
+    "topic": {
+     "type": "string",
+     "enum": [
+      "setup",
+      "search",
+      "judge",
+      "tailor",
+      "contacts",
+      "emails",
+      "tasks"
+     ]
+    }
+   },
+   "required": [
+    "topic"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_setup",
+  "description": "First-time setup: the questions to ask, how to suggest an answer from the résumé, and what is saved now.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {}
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "finish_setup",
+  "description": "Marks setup as finished, once the person has agreed to the summary.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {}
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_rules",
+  "description": "The person's search rules (roles, skills, places, limits).",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {}
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "update_rules",
+  "description": "Changes search rules. Send only the fields that change; a list replaces the whole old list, so include the items to keep. Only when the person asked for or agreed to the change.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {
+    "changes": {
+     "type": "object",
+     "properties": {
+      "roles": {
+       "maxItems": 20,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+       }
+      },
+      "avoid_title_words": {
+       "maxItems": 80,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+       }
+      },
+      "skills_know": {
+       "maxItems": 80,
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+         },
+         "aliases": {
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 80
+          }
+         }
+        },
+        "required": [
+         "name"
+        ]
+       }
+      },
+      "skills_learning": {
+       "maxItems": 40,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+       }
+      },
+      "skills_never": {
+       "maxItems": 60,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+       }
+      },
+      "experience_total_months": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 600
+      },
+      "experience_fulltime_months": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 600
+      },
+      "max_years_asked": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 40
+      },
+      "seniority": {
+       "maxItems": 5,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "intern",
+         "entry",
+         "mid",
+         "senior",
+         "lead"
+        ]
+       }
+      },
+      "job_types": {
+       "maxItems": 5,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "full_time",
+         "part_time",
+         "internship",
+         "contract",
+         "freelance"
+        ]
+       }
+      },
+      "countries": {
+       "maxItems": 10,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "pattern": "^[A-Z]{2}$"
+       }
+      },
+      "cities": {
+       "maxItems": 30,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+       }
+      },
+      "work_modes": {
+       "maxItems": 3,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "onsite",
+         "hybrid",
+         "remote"
+        ]
+       }
+      },
+      "global_remote": {
+       "type": "boolean"
+      },
+      "salary_min": {
+       "anyOf": [
+        {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 1000000000
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Lowest pay for a whole year, as a full number (4 lakh = 400000). Jobs that don't state pay are kept"
+      },
+      "salary_currency": {
+       "type": "string",
+       "pattern": "^[A-Z]{3}$"
+      },
+      "max_age_days": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 90
+      },
+      "jobs_per_day": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 100
+      },
+      "strictness": {
+       "type": "string",
+       "enum": [
+        "strict",
+        "balanced",
+        "wide"
+       ]
+      },
+      "allow_agencies": {
+       "type": "boolean"
+      },
+      "allow_unnamed_employers": {
+       "type": "boolean"
+      },
+      "avoid_companies": {
+       "maxItems": 100,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+       }
+      },
+      "career_pages": {
+       "maxItems": 100,
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "ats": {
+          "type": "string",
+          "enum": [
+           "greenhouse",
+           "lever",
+           "ashby",
+           "smartrecruiters"
+          ]
+         },
+         "slug": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,80}$"
+         },
+         "company": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+         }
+        },
+        "required": [
+         "ats",
+         "slug",
+         "company"
+        ]
+       }
+      },
+      "daily_spend_usd": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 50
+      },
+      "contact_kinds": {
+       "maxItems": 3,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "recruiter",
+         "hiring_manager",
+         "referral"
+        ]
+       }
+      },
+      "contacts_per_job": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 10
+      },
+      "notes": {
+       "type": "string",
+       "maxLength": 4000
+      }
+     },
+     "additionalProperties": false
+    },
+    "reason": {
+     "type": "string",
+     "maxLength": 300,
+     "description": "What the person asked for, in a few words"
+    }
+   },
+   "required": [
+    "changes",
+    "reason"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "rule_history",
+  "description": "The latest rule changes, with ids for undo.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {}
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "undo_rule_change",
+  "description": "Puts back what one rule change replaced.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "integer",
+     "minimum": -9007199254740991,
+     "maximum": 9007199254740991
+    }
+   },
+   "required": [
+    "id"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_profile",
+  "description": "Details used to fill application forms.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {}
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "update_profile",
+  "description": "Changes details used to fill application forms. Only facts the person gave.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {
+    "changes": {
+     "type": "object",
+     "properties": {
+      "honorific": {
+       "type": "string",
+       "enum": [
+        "",
+        "Mr.",
+        "Ms.",
+        "Mrs.",
+        "Mx.",
+        "Dr."
+       ]
+      },
+      "unlabeled_address": {
+       "type": "string",
+       "enum": [
+        "current",
+        "permanent"
+       ]
+      },
+      "full_name": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "email": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "phone": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "city": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "linkedin": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "github": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "portfolio": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "resume_link": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "college": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "degree": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "graduation_year": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "cgpa": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "current_company": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "current_title": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "current_title_since": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "total_experience": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "notice_period": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "earliest_joining": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "current_ctc": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "expected_ctc": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "relocation": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "work_authorization": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "needs_sponsorship": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "gender": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "disability": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "why_change": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "extra_notes": {
+       "type": "string",
+       "maxLength": 2000
+      },
+      "skill_aliases": {
+       "maxItems": 100,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240
+       }
+      },
+      "current_address": {
+       "type": "object",
+       "properties": {
+        "line1": {
+         "type": "string",
+         "maxLength": 240
+        },
+        "line2": {
+         "type": "string",
+         "maxLength": 240
+        },
+        "city": {
+         "type": "string",
+         "maxLength": 240
+        },
+        "state": {
+         "type": "string",
+         "maxLength": 240
+        },
+        "postal_code": {
+         "type": "string",
+         "maxLength": 240
+        },
+        "country": {
+         "type": "string",
+         "maxLength": 240
+        }
+       },
+       "required": [
+        "line1",
+        "line2",
+        "city",
+        "state",
+        "postal_code",
+        "country"
+       ]
+      },
+      "permanent_address": {
+       "type": "object",
+       "properties": {
+        "line1": {
+         "type": "string",
+         "maxLength": 240
+        },
+        "line2": {
+         "type": "string",
+         "maxLength": 240
+        },
+        "city": {
+         "type": "string",
+         "maxLength": 240
+        },
+        "state": {
+         "type": "string",
+         "maxLength": 240
+        },
+        "postal_code": {
+         "type": "string",
+         "maxLength": 240
+        },
+        "country": {
+         "type": "string",
+         "maxLength": 240
+        }
+       },
+       "required": [
+        "line1",
+        "line2",
+        "city",
+        "state",
+        "postal_code",
+        "country"
+       ]
+      },
+      "education_history": {
+       "maxItems": 15,
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "institution": {
+          "type": "string",
+          "maxLength": 240
+         },
+         "qualification": {
+          "type": "string",
+          "maxLength": 240
+         },
+         "field": {
+          "type": "string",
+          "maxLength": 240
+         },
+         "location": {
+          "type": "string",
+          "maxLength": 240
+         },
+         "start_month": {
+          "type": "string",
+          "pattern": "^(?:\\d{4}-(?:0[1-9]|1[0-2]))?$"
+         },
+         "end_year": {
+          "type": "string",
+          "pattern": "^(?:\\d{4})?$"
+         },
+         "start_date": {
+          "anyOf": [
+           {
+            "type": "string",
+            "const": ""
+           },
+           {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+           }
+          ]
+         },
+         "end_date": {
+          "anyOf": [
+           {
+            "type": "string",
+            "const": ""
+           },
+           {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+           }
+          ]
+         },
+         "grade": {
+          "type": "string",
+          "maxLength": 240
+         }
+        },
+        "required": [
+         "institution",
+         "qualification",
+         "field",
+         "location",
+         "start_month",
+         "end_year",
+         "grade"
+        ]
+       }
+      },
+      "employment_history": {
+       "maxItems": 20,
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "company": {
+          "type": "string",
+          "maxLength": 240
+         },
+         "title": {
+          "type": "string",
+          "maxLength": 240
+         },
+         "industry": {
+          "type": "string",
+          "maxLength": 240
+         },
+         "location": {
+          "type": "string",
+          "maxLength": 240
+         },
+         "start_month": {
+          "type": "string",
+          "pattern": "^(?:\\d{4}-(?:0[1-9]|1[0-2]))?$"
+         },
+         "end_month": {
+          "type": "string",
+          "pattern": "^(?:\\d{4}-(?:0[1-9]|1[0-2]))?$"
+         },
+         "current": {
+          "type": "boolean"
+         },
+         "summary": {
+          "type": "string",
+          "maxLength": 1500
+         }
+        },
+        "required": [
+         "company",
+         "title",
+         "industry",
+         "location",
+         "start_month",
+         "end_month",
+         "current",
+         "summary"
+        ]
+       }
+      },
+      "skills": {
+       "maxItems": 100,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240
+       }
+      },
+      "industries": {
+       "maxItems": 20,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240
+       }
+      },
+      "specializations": {
+       "maxItems": 20,
+       "type": "array",
+       "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 240
+       }
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "changes"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_resume",
+  "description": "The résumé as facts, each with an id.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {}
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "save_resume",
+  "description": "Saves the person's résumé as facts. Copy what it says; don't improve it. Replaces the saved one and gives every line an id.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 120
+    },
+    "headline": {
+     "default": "",
+     "type": "string",
+     "maxLength": 160
+    },
+    "email": {
+     "default": "",
+     "type": "string",
+     "maxLength": 160
+    },
+    "phone": {
+     "default": "",
+     "type": "string",
+     "maxLength": 40
+    },
+    "city": {
+     "default": "",
+     "type": "string",
+     "maxLength": 120
+    },
+    "links": {
+     "default": [],
+     "maxItems": 8,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "label": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40
+       },
+       "url": {
+        "type": "string",
+        "maxLength": 300,
+        "format": "uri"
+       }
+      },
+      "required": [
+       "label",
+       "url"
+      ]
+     }
+    },
+    "summary": {
+     "default": "",
+     "type": "string",
+     "maxLength": 1200
+    },
+    "experience": {
+     "maxItems": 20,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "maxLength": 20
+       },
+       "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 160
+       },
+       "org": {
+        "default": "",
+        "type": "string",
+        "maxLength": 160
+       },
+       "location": {
+        "default": "",
+        "type": "string",
+        "maxLength": 120
+       },
+       "start": {
+        "default": "",
+        "type": "string",
+        "maxLength": 30
+       },
+       "end": {
+        "default": "",
+        "type": "string",
+        "maxLength": 30
+       },
+       "link": {
+        "default": "",
+        "type": "string",
+        "maxLength": 300
+       },
+       "points": {
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+         "anyOf": [
+          {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 600
+          },
+          {
+           "type": "object",
+           "properties": {
+            "id": {
+             "type": "string",
+             "maxLength": 20
+            },
+            "text": {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 600
+            }
+           },
+           "required": [
+            "text"
+           ]
+          }
+         ]
+        }
+       }
+      },
+      "required": [
+       "title"
+      ]
+     }
+    },
+    "projects": {
+     "maxItems": 20,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "maxLength": 20
+       },
+       "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 160
+       },
+       "org": {
+        "default": "",
+        "type": "string",
+        "maxLength": 160
+       },
+       "location": {
+        "default": "",
+        "type": "string",
+        "maxLength": 120
+       },
+       "start": {
+        "default": "",
+        "type": "string",
+        "maxLength": 30
+       },
+       "end": {
+        "default": "",
+        "type": "string",
+        "maxLength": 30
+       },
+       "link": {
+        "default": "",
+        "type": "string",
+        "maxLength": 300
+       },
+       "points": {
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+         "anyOf": [
+          {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 600
+          },
+          {
+           "type": "object",
+           "properties": {
+            "id": {
+             "type": "string",
+             "maxLength": 20
+            },
+            "text": {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 600
+            }
+           },
+           "required": [
+            "text"
+           ]
+          }
+         ]
+        }
+       }
+      },
+      "required": [
+       "title"
+      ]
+     }
+    },
+    "education": {
+     "maxItems": 10,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "maxLength": 20
+       },
+       "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 160
+       },
+       "org": {
+        "default": "",
+        "type": "string",
+        "maxLength": 160
+       },
+       "location": {
+        "default": "",
+        "type": "string",
+        "maxLength": 120
+       },
+       "start": {
+        "default": "",
+        "type": "string",
+        "maxLength": 30
+       },
+       "end": {
+        "default": "",
+        "type": "string",
+        "maxLength": 30
+       },
+       "link": {
+        "default": "",
+        "type": "string",
+        "maxLength": 300
+       },
+       "points": {
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+         "anyOf": [
+          {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 600
+          },
+          {
+           "type": "object",
+           "properties": {
+            "id": {
+             "type": "string",
+             "maxLength": 20
+            },
+            "text": {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 600
+            }
+           },
+           "required": [
+            "text"
+           ]
+          }
+         ]
+        }
+       }
+      },
+      "required": [
+       "title"
+      ]
+     }
+    },
+    "skills": {
+     "default": [],
+     "maxItems": 12,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "group": {
+        "default": "",
+        "type": "string",
+        "maxLength": 60
+       },
+       "items": {
+        "maxItems": 40,
+        "type": "array",
+        "items": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 60
+        }
+       }
+      },
+      "required": [
+       "items"
+      ]
+     }
+    },
+    "certifications": {
+     "default": [],
+     "maxItems": 20,
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     }
+    }
+   },
+   "required": [
+    "name"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "list_jobs",
+  "description": "Tracked jobs, best match first.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {
+    "stage": {
+     "type": "string",
+     "enum": [
+      "ready",
+      "applied",
+      "blocked",
+      "tailoring",
+      "verify",
+      "saved",
+      "screening",
+      "interview",
+      "offer",
+      "rejected",
+      "ghosted"
+     ]
+    },
+    "search": {
+     "type": "string",
+     "maxLength": 100
+    },
+    "limit": {
+     "default": 25,
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
+    }
+   }
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_job",
+  "description": "One job with its full description.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {
+    "job_id": {
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    }
+   },
+   "required": [
+    "job_id"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "add_job",
+  "description": "Adds a job the person gave you. It goes to \"To verify\", because nobody has checked that it's open.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {
+    "url": {
+     "type": "string",
+     "maxLength": 2000,
+     "format": "uri"
+    },
+    "title": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300
+    },
+    "company": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "location": {
+     "type": "string",
+     "maxLength": 200
+    },
+    "description": {
+     "type": "string",
+     "maxLength": 40000
+    }
+   },
+   "required": [
+    "url",
+    "title",
+    "company"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "update_job",
+  "description": "Moves a job to another stage or changes its notes. Use \"applied\" and later stages only when the person says it happened.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {
+    "job_id": {
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    },
+    "stage": {
+     "type": "string",
+     "enum": [
+      "ready",
+      "applied",
+      "blocked",
+      "tailoring",
+      "verify",
+      "saved",
+      "screening",
+      "interview",
+      "offer",
+      "rejected",
+      "ghosted"
+     ]
+    },
+    "note": {
+     "type": "string",
+     "maxLength": 4000
+    },
+    "said_by_person": {
+     "default": false,
+     "description": "True only if the person told you this in the conversation",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "job_id"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "save_tailored_resume",
+  "description": "Checks a tailored résumé against the saved facts, makes the PDF and attaches it to the job. Refused if any line claims something the facts don't say.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {
+    "job_id": {
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    },
+    "draft": {
+     "type": "object",
+     "properties": {
+      "summary": {
+       "default": "",
+       "type": "string",
+       "maxLength": 700
+      },
+      "experience": {
+       "maxItems": 20,
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string",
+          "maxLength": 20
+         },
+         "points": {
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "from": {
+             "minItems": 1,
+             "maxItems": 4,
+             "type": "array",
+             "items": {
+              "type": "string",
+              "maxLength": 20
+             }
+            },
+            "text": {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 400
+            }
+           },
+           "required": [
+            "from",
+            "text"
+           ]
+          }
+         }
+        },
+        "required": [
+         "id",
+         "points"
+        ]
+       }
+      },
+      "projects": {
+       "default": [],
+       "maxItems": 20,
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string",
+          "maxLength": 20
+         },
+         "points": {
+          "maxItems": 12,
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "from": {
+             "minItems": 1,
+             "maxItems": 4,
+             "type": "array",
+             "items": {
+              "type": "string",
+              "maxLength": 20
+             }
+            },
+            "text": {
+             "type": "string",
+             "minLength": 1,
+             "maxLength": 400
+            }
+           },
+           "required": [
+            "from",
+            "text"
+           ]
+          }
+         }
+        },
+        "required": [
+         "id",
+         "points"
+        ]
+       }
+      },
+      "skills": {
+       "maxItems": 12,
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "group": {
+          "default": "",
+          "type": "string",
+          "maxLength": 60
+         },
+         "items": {
+          "maxItems": 40,
+          "type": "array",
+          "items": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 60
+          }
+         }
+        },
+        "required": [
+         "items"
+        ]
+       }
+      }
+     },
+     "required": [
+      "experience",
+      "skills"
+     ]
+    },
+    "what_changed": {
+     "type": "string",
+     "minLength": 5,
+     "maxLength": 600
+    }
+   },
+   "required": [
+    "job_id",
+    "draft",
+    "what_changed"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "save_contacts",
+  "description": "Saves people to contact about a job, with a draft message for the person to review and send themselves.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {
+    "job_id": {
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    },
+    "contacts": {
+     "minItems": 1,
+     "maxItems": 10,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+       },
+       "title": {
+        "type": "string",
+        "maxLength": 200
+       },
+       "kind": {
+        "type": "string",
+        "enum": [
+         "recruiter",
+         "hiring_manager",
+         "referral"
+        ]
+       },
+       "linkedin_url": {
+        "type": "string",
+        "pattern": "^https:\\/\\/([a-z]+\\.)?linkedin\\.com\\/in\\/"
+       },
+       "email": {
+        "type": "string",
+        "maxLength": 254,
+        "format": "email",
+        "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+       },
+       "email_status": {
+        "type": "string",
+        "enum": [
+         "verified",
+         "published",
+         "unverified"
+        ]
+       },
+       "evidence": {
+        "type": "string",
+        "minLength": 5,
+        "maxLength": 500,
+        "description": "What shows they work there now"
+       },
+       "subject": {
+        "type": "string",
+        "maxLength": 200
+       },
+       "message": {
+        "type": "string",
+        "maxLength": 3000
+       },
+       "linkedin_message": {
+        "type": "string",
+        "maxLength": 3000
+       },
+       "connect_note": {
+        "type": "string",
+        "maxLength": 300
+       }
+      },
+      "required": [
+       "name",
+       "kind",
+       "evidence"
+      ]
+     }
+    }
+   },
+   "required": [
+    "job_id",
+    "contacts"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "next_task",
+  "description": "Takes the oldest instruction the person left in the dashboard.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {}
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "finish_task",
+  "description": "Reports the result of an instruction back to the dashboard.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "format": "uuid",
+     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    },
+    "ok": {
+     "type": "boolean"
+    },
+    "result": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 4000
+    }
+   },
+   "required": [
+    "id",
+    "ok",
+    "result"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "emails_to_sort",
+  "description": "Job emails from the person's connected Gmail that haven't been sorted yet.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {
+    "limit": {
+     "default": 10,
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 15
+    }
+   }
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "sort_emails",
+  "description": "Saves how emails were sorted. Doesn't change a job's stage.",
+  "inputSchema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "object",
+   "properties": {
+    "emails": {
+     "minItems": 1,
+     "maxItems": 15,
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+       },
+       "category": {
+        "type": "string",
+        "enum": [
+         "action",
+         "update",
+         "receipt",
+         "noise"
+        ]
+       },
+       "summary": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+       },
+       "due": {
+        "type": "string",
+        "maxLength": 100
+       }
+      },
+      "required": [
+       "id",
+       "category",
+       "summary"
+      ]
+     }
+    }
+   },
+   "required": [
+    "emails"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "openWorldHint": false
+  }
+ }
+]

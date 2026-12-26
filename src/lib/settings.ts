@@ -1,6 +1,8 @@
 // Apply Assistant settings: profile, AI choice, provider keys (AES-GCM encrypted), extension token (hashed).
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { sql } from "./db";
+import { tenant } from "./tenant";
+import { createToken, listTokens, revokeToken } from "./platform";
 import { EMPTY_APPLICATION_PROFILE, type ApplicationProfile } from "./application-profile";
 import { mergeScraper, type ScraperHealth, type ScraperSettings } from "./scraper-settings";
 
@@ -81,10 +83,10 @@ export async function saveProfile(p: Partial<Profile>) {
   const clean = Object.fromEntries(Object.entries(p).filter(([k]) => k in EMPTY_PROFILE));
   await setSetting("profile", { ...(await getProfile()), ...clean });
 }
-export async function getScraper(all?: Record<string, unknown>): Promise<ScraperSettings> { return mergeScraper(await getSetting("scraper", all)); }
-export async function saveScraper(s: ScraperSettings) { await setSetting("scraper", mergeScraper(s)); }
+export async function getScraper(all?: Record<string, unknown>): Promise<ScraperSettings> { return mergeScraper(await getSetting("scraper", all), tenant().owner); }
+export async function saveScraper(s: ScraperSettings) { await setSetting("scraper", mergeScraper(s, tenant().owner)); }
 export async function getScraperHealth(all?: Record<string, unknown>): Promise<ScraperHealth | null> { return (await getSetting<ScraperHealth>("scraper_health", all)) ?? null; }
-export async function getAI(all?: Record<string, unknown>): Promise<AIChoice> { return { ...DEFAULT_AI, ...((await getSetting<Partial<AIChoice>>("ai", all)) ?? {}) }; }
+export async function getAI(all?: Record<string, unknown>): Promise<AIChoice> { return { ...(tenant().owner ? DEFAULT_AI : { provider: "gemini", model: GEMINI_FALLBACKS[0], reasoning: "low" } satisfies AIChoice), ...((await getSetting<Partial<AIChoice>>("ai", all)) ?? {}) }; }
 export async function saveAI(a: AIChoice) { await setSetting("ai", a); }
 
 // ---- provider keys: never sent to the browser; stored encrypted with a key derived from SESSION_SECRET ----
@@ -100,12 +102,12 @@ export async function saveKey(p: ApiProvider, key: string | null) {
 export async function providerKey(p: ApiProvider): Promise<string | null> {
   const s = (await getSetting<KeyStore>("ai_keys"))?.[p];
   if (s) { try { return decrypt(s.enc); } catch { return null; } }
-  return process.env[ENV_KEY[p]]?.trim() || null;
+  return tenant().owner ? process.env[ENV_KEY[p]]?.trim() || null : null; // the server's keys are the owner's
 }
 export async function keyStatus(all?: Record<string, unknown>): Promise<Record<ApiProvider, { set: boolean; last4: string | null; from: "dashboard" | "server" | null }>> {
   const store = (await getSetting<KeyStore>("ai_keys", all)) ?? {};
   return Object.fromEntries(API_PROVIDERS.map((p) => {
-    const s = store[p]; const env = process.env[ENV_KEY[p]]?.trim();
+    const s = store[p]; const env = tenant().owner ? process.env[ENV_KEY[p]]?.trim() : undefined;
     return [p, s ? { set: true, last4: s.last4, from: "dashboard" } : env ? { set: true, last4: env.slice(-4), from: "server" } : { set: false, last4: null, from: null }];
   })) as never;
 }
@@ -125,6 +127,7 @@ async function storedTokens(all?: Record<string, unknown>): Promise<StoredToken[
   return [...legacy, ...(((a.extension_tokens as StoredToken[] | undefined) ?? []).filter((t) => t?.hash))];
 }
 export async function newExtensionToken(name?: string) {
+  if (!tenant().owner) return createToken("extension", name ?? "");
   const token = "cr_" + randomBytes(24).toString("base64url");
   const list = ((await getSetting<StoredToken[]>("extension_tokens")) ?? []);
   const entry: StoredToken = { id: randomBytes(8).toString("hex"), name: (name ?? "").trim().slice(0, 60) || "Chrome extension",
@@ -133,9 +136,11 @@ export async function newExtensionToken(name?: string) {
   return { token, id: entry.id };
 }
 export async function listExtensionTokens(all?: Record<string, unknown>): Promise<TokenInfo[]> {
+  if (!tenant().owner) return listTokens("extension");
   return (await storedTokens(all)).map((t) => ({ id: t.id, name: t.name, last4: t.last4, created_at: t.created_at }));
 }
 export async function revokeExtensionToken(id: string) {
+  if (!tenant().owner) return revokeToken(id);
   if (id.startsWith("legacy:")) {
     const key = id.slice("legacy:".length);
     if (!(key in LEGACY)) return false;
@@ -146,6 +151,7 @@ export async function revokeExtensionToken(id: string) {
   if (next.length === list.length) return false;
   await setSetting("extension_tokens", next); return true;
 }
+/** Owner tokens only; everyone else's are looked up in lib/platform.ts. */
 export async function checkExtensionToken(header: string | null) {
   const token = header?.replace(/^Bearer\s+/i, "").trim();
   if (!token || !token.startsWith("cr_")) return false;

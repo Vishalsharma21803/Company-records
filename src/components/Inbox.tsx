@@ -5,6 +5,7 @@ import { AlertCircle, ArrowLeft, CheckCircle2, ChevronDown, Clock, ExternalLink,
   Newspaper, Paperclip, RefreshCw, Search, Sparkles, Undo2 } from "lucide-react";
 import { AddJobModal } from "./AddJobModal";
 import { Drawer } from "./Drawer";
+import { useMe } from "./Me";
 import { Shell } from "./Shell";
 import { Button, cx } from "./ui";
 import { useJobs, type JobRow } from "./useJobs";
@@ -58,6 +59,7 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
   const { jobs, reload, patchJob, patchReferral } = useJobs(initial);
   const params = useSearchParams(); const router = useRouter();
   const urlTab = params.get("tab") as InboxTab | null;
+  const { owner } = useMe();
   const [tab,setTab]=useState<InboxTab>(urlTab && TABS.some((t)=>t.key===urlTab) ? urlTab : "action");
   const [selected,setSelected]=useState<string|null>(params.get("id"));
   const [data,setData]=useState<InboxData|null>(null);
@@ -151,7 +153,7 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
         setNotice(`Cloud fallback (Gemini) read ${result.processed} email${result.processed === 1 ? "" : "s"}${result.queued ? ` · ${result.queued} remaining` : ""}.`);
         return;
       }
-      setNotice(`${result.queued} email${result.queued === 1 ? "" : "s"} queued for review${result.online ? "." : ". Review will resume when dot is online."}`);
+      setNotice(`${result.queued} email${result.queued === 1 ? "" : "s"} queued for review${result.online ? "." : ` Review will resume when ${owner ? "dot is online" : "your AI sorts them"}.`}`);
     });
   }
   const counts=useMemo(()=>Object.fromEntries(TABS.map((t)=>[t.key,(data?.messages ?? []).filter((m)=>inTab(m,t.key)).length])) as Record<InboxTab,number>,[data]);
@@ -172,7 +174,7 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
           <p className="text-sm text-slate-500">All Gmail inbox emails (read-only) · last check {data?.lastSync ? shortTime(data.lastSync) : "not recorded"}
             {data?.pending ? <span className={cx("ml-2 inline-flex items-center gap-1", triageOnline || data?.cloudActive ? "text-indigo-600" : "text-amber-700")} data-testid="inbox-pending">
               {data.reviewing || data.cloudActive ? <Loader2 className="size-3 animate-spin" /> : <Clock className="size-3" />}
-              {data.pending} awaiting review{data.reviewing ? " · reviewing now" : triageOnline ? "" : data.cloudActive ? " · cloud fallback (Gemini)" : " · dot is offline"}
+              {data.pending} awaiting review{data.reviewing ? " · reviewing now" : triageOnline ? "" : data.cloudActive ? " · cloud fallback (Gemini)" : (owner ? " · dot is offline" : " · ask your AI to sort these")}
             </span> : null}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server";
 import { getQueue } from "@/lib/outreach";
+import { withUser } from "@/lib/with-user";
 export const dynamic = "force-dynamic";
-export async function GET() { return NextResponse.json(await getQueue()); }
+async function get() { return NextResponse.json(await getQueue()); }
+
+export const GET = withUser(get);

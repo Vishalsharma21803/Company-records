@@ -2,24 +2,26 @@
 // Sending safety: an email reaches Gmail ONLY when Vishal switched live sending on (Outreach page), the dashboard runs on the live database
 // (schema "public"), Vercel is running Production, Gmail credentials are configured, and the server kill switch is off. Every other case (all test schemas, previews, local runs) records the email in
 // outreach_emails with mode 'capture' and never opens an SMTP connection.
-import { sql, schemaName } from "./db";
+import { sql, currentSchema } from "./db";
 import { logEvent } from "./queries";
 import { followUpDate } from "./followup";
+import { mailAccount, type MailAccount } from "./mail-account";
 import { getProfile } from "./settings";
+import { tenant } from "./tenant";
 
 export const DAILY_CAP = Math.max(1, Math.min(100, Number(process.env.OUTREACH_DAILY_CAP) || 40));
 export type SendMode = "live" | "capture";
 
 /** Why live sending can't be switched on in this environment, or null when it can. Pure: unit-tested. */
-export function liveBlocker(env: Record<string, string | undefined> = process.env, schema = schemaName): string | null {
-  if (schema !== "public") return "This dashboard runs on a test database, so emails are only recorded.";
+export function liveBlocker(env: Record<string, string | undefined> = process.env, schema = currentSchema()): string | null {
+  if (schema !== "public" && !/^u_[0-9a-f]{12}$/.test(schema)) return "This dashboard runs on a test database, so emails are only recorded.";
   if (env.OUTREACH_SEND_MODE === "off") return "Switched off on the server (OUTREACH_SEND_MODE=off).";
   if (env.VERCEL_ENV !== "production") return "Live sending is available only on the production dashboard.";
-  if (!env.GMAIL_ADDRESS || !env.GMAIL_APP_PASSWORD) return "Gmail isn't connected on the server.";
+  if (!env.GMAIL_ADDRESS || !env.GMAIL_APP_PASSWORD) return schema === "public" ? "Gmail isn't connected on the server." : "Connect your Gmail in Settings first.";
   return null;
 }
 /** Live only when you switched it on in the dashboard AND the environment allows it (live database, Gmail connected, no server kill switch). */
-export function sendMode(switchOn: boolean, env: Record<string, string | undefined> = process.env, schema = schemaName): SendMode {
+export function sendMode(switchOn: boolean, env: Record<string, string | undefined> = process.env, schema = currentSchema()): SendMode {
   return switchOn && liveBlocker(env, schema) === null ? "live" : "capture";
 }
 export async function liveSwitch(): Promise<boolean> {
@@ -31,7 +33,14 @@ export async function setLiveSwitch(on: boolean) {
     on conflict (key) do update set value = excluded.value, updated_at = now()`;
   await logEvent(null, "outreach_live_switch", { live: on });
 }
-export async function currentMode(): Promise<SendMode> { return sendMode(await liveSwitch()); }
+/** The server settings with this user's own Gmail in place of the server's. */
+export async function mailEnv(account?: MailAccount | null): Promise<Record<string, string | undefined>> {
+  const m = account === undefined ? await mailAccount() : account;
+  return { ...process.env, GMAIL_ADDRESS: m?.address, GMAIL_APP_PASSWORD: m?.password };
+}
+export async function currentMode(): Promise<SendMode> { return sendMode(await liveSwitch(), await mailEnv()); }
+/** The name emails are signed with. */
+export const signature = (p: { full_name: string }) => p.full_name.trim() || (tenant().owner ? "Vishal Sharma" : tenant().username);
 
 const istToday = () => new Date(Date.now() + 5.5 * 36e5).toISOString().slice(0, 10);
 
@@ -60,8 +69,8 @@ const ACTIVE_APPLIED = new Set(["applied", "screening", "interview", "offer"]);
 export type Priority = "high" | "normal";
 const SAME_STACK = /\b(react|node\.?js|typescript|mern|express|postgres(?:ql)?|mongodb)\b/i;
 /** High: an LPU alumnus, someone at a company Vishal has already applied to, or someone working on his stack (15 Dec). Everyone else is Normal, never removed. Pure. */
-export function contactPriority(rows: Pick<QueueRow, "is_alumni" | "stage" | "hook">[]): Priority {
-  return rows.some((r) => r.is_alumni || ACTIVE_APPLIED.has(r.stage) || (!!r.hook && /works with/i.test(r.hook) && SAME_STACK.test(r.hook))) ? "high" : "normal";
+export function contactPriority(rows: Pick<QueueRow, "is_alumni" | "stage" | "hook">[], stack: RegExp = SAME_STACK): Priority {
+  return rows.some((r) => r.is_alumni || ACTIVE_APPLIED.has(r.stage) || (!!r.hook && /works with/i.test(r.hook) && stack.test(r.hook))) ? "high" : "normal";
 }
 /** Referral contacts get an email only to a confirmed address (verified or published by the company); risky addresses stay LinkedIn-only. */
 export const emailableReferral = (r: Pick<QueueRow, "kind" | "email" | "email_status">) => r.kind === "referral" && !!r.email && ["verified", "published"].includes(String(r.email_status));
@@ -208,7 +217,8 @@ export async function queueRows(): Promise<QueueRow[]> {
 
 export async function getQueue() {
   const on = await liveSwitch();
-  const mode = sendMode(on);
+  const env = await mailEnv();
+  const mode = sendMode(on, env);
   const rows = await queueRows();
   const linkedinRows = await sql`select key, value from app_settings where starts_with(key, ${LINKEDIN_PREFIX})`;
   const progress = new Map(linkedinRows.map((row) => [String(row.key).slice(LINKEDIN_PREFIX.length), row.value as LinkedInProgress]));
@@ -216,27 +226,27 @@ export async function getQueue() {
   // Email first (15 Dec): hiring contacts with any address, plus referral contacts with a confirmed address.
   const items = buildQueue(rows.filter((row) => (row.kind !== "referral" && !!row.email) || emailableReferral(row)));
   const count = (s: QueueState) => items.filter((i) => i.state === s).length;
-  return { items, linkedin, mode, live_switch: on, live_blocker: liveBlocker(), cap: DAILY_CAP, sent_today: await sentToday(mode), today: istToday(),
+  return { items, linkedin, mode, live_switch: on, live_blocker: liveBlocker(env), cap: DAILY_CAP, sent_today: await sentToday(mode), today: istToday(),
     counts: { to_send: count("to_send"), followup: count("followup"), waiting: count("waiting"), queued: count("queued"), done: count("done") } };
 }
 
 // ---------------- sending ----------------
 export class SendError extends Error { constructor(message: string, public status = 409, public code = "blocked") { super(message); } }
 
-export function followupDraft(name: string, jobTitle: string, company: string, jobUrl: string | null, resumeLink: string, firstSentAt: string | null) {
+export function followupDraft(name: string, jobTitle: string, company: string, jobUrl: string | null, resumeLink: string, firstSentAt: string | null, sender = "Vishal Sharma") {
   const first = (name || "there").trim().split(/\s+/)[0];
   const when = firstSentAt ? ` on ${new Date(firstSentAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" })}` : "";
   return `Hi ${first},\n\nI wanted to follow up on my application for the ${jobTitle} role at ${company}${jobUrl ? ` (${jobUrl})` : ""}, which I wrote to you about${when}. ` +
-    `I'm still very interested and would be glad to share more about my work.\n\n${resumeLink ? `My resume: ${resumeLink}\n\n` : ""}Thank you for your time.\n\nBest regards,\nVishal Sharma`;
+    `I'm still very interested and would be glad to share more about my work.\n\n${resumeLink ? `My resume: ${resumeLink}\n\n` : ""}Thank you for your time.\n\nBest regards,\n${sender}`;
 }
 
 type Transport = (m: { from: string; to: string; subject: string; text: string; attachments: { filename: string; content: Buffer; contentType: string }[]; inReplyTo?: string; references?: string }) => Promise<{ messageId: string }>;
 
-async function gmailTransport(): Promise<Transport> {
+async function gmailTransport(m: MailAccount): Promise<Transport> {
   const nodemailer = (await import("nodemailer")).default;
   const t = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true,
-    auth: { user: process.env.GMAIL_ADDRESS!, pass: process.env.GMAIL_APP_PASSWORD!.replace(/\s/g, "") }, connectionTimeout: 15000, socketTimeout: 30000 });
-  return async (m) => { const info = await t.sendMail(m); return { messageId: String(info.messageId) }; };
+    auth: { user: m.address, pass: m.password }, connectionTimeout: 15000, socketTimeout: 30000 });
+  return async (msg) => { const info = await t.sendMail(msg); return { messageId: String(info.messageId) }; };
 }
 
 export async function sendOutreachEmail(input: { referral_id: string; kind: "first" | "followup"; subject: string; body: string; confirm: boolean; confirm_risky?: boolean; expected_mode?: SendMode },
@@ -248,7 +258,7 @@ export async function sendOutreachEmail(input: { referral_id: string; kind: "fir
   if ((input.expected_mode ?? "capture") !== mode) {
     throw new SendError("Email delivery mode changed. Reload Outreach and confirm again.", 409, "mode_changed");
   }
-  if (schemaName === "public" && mode === "capture") {
+  if (!currentSchema().startsWith("test") && mode === "capture") {
     throw new SendError("Live email sending is off. Turn it on before sending.", 409, "live_disabled");
   }
   const [r] = await sql`select r.id, r.job_id, r.kind, r.name, r.email, r.email_status, r.status, to_char(r.followup_at,'YYYY-MM-DD') as followup_at,
@@ -289,9 +299,10 @@ export async function sendOutreachEmail(input: { referral_id: string; kind: "fir
   if (mode === "live") {
     try {
       // Real Gmail only when the environment itself is live (never because a caller asked for mode 'live').
-      const send = opts.transport ?? ((await currentMode()) === "live" ? await gmailTransport() : null);
-      if (!send) throw new Error("live sending is not enabled on this server");
-      const res = await send({ from: `"${profile.full_name || "Vishal Sharma"}" <${process.env.GMAIL_ADDRESS}>`, to: r.email, subject, text,
+      const account = await mailAccount();
+      const send = opts.transport ?? (account && (await currentMode()) === "live" ? await gmailTransport(account) : null);
+      if (!send || !account) throw new Error("live sending is not enabled on this server");
+      const res = await send({ from: `"${signature(profile).replace(/["\r\n]/g, "")}" <${account.address}>`, to: r.email, subject, text,
         attachments: [{ filename: resume.filename, content: Buffer.from(resume.pdf as Buffer), contentType: "application/pdf" }],
         ...(prev?.message_id ? { inReplyTo: prev.message_id, references: prev.message_id } : {}) });
       messageId = res.messageId;

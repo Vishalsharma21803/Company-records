@@ -9,6 +9,7 @@ import { ApplyStats } from "./ApplyStats";
 import { StatStrip } from "./StatStrip";
 import { Drawer } from "./Drawer";
 import { JobTable } from "./JobTable";
+import { InstructionBox } from "./InstructionBox";
 import { Shell } from "./Shell";
 import { cx, dateKeyIST, inputCls, relDay, scrapedDayOptions, todayIST } from "./ui";
 import { useJobs, type JobRow } from "./useJobs";
@@ -111,6 +112,7 @@ export function Home({ initial, unmatched, slackThread }: { initial: JobRow[]; u
         </div>
       </div>
 
+      <InstructionBox />
       <ApplyStats jobs={live} />
 
       {(due.length > 0 || toVerify.length > 0 || toContact.length > 0 || unmatchedCount > 0) && (

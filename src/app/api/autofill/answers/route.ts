@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { generateAnswers } from "@/lib/answers";
-import { autofillAuth } from "@/lib/autofill-auth";
+import { withExtension } from "@/lib/with-user";
 export const maxDuration = 60;
 const S = z.object({
   manual: z.boolean().optional(),
@@ -19,8 +19,7 @@ const S = z.object({
     options: z.array(z.string().max(300)).max(60).nullable().optional(),
   })).min(1).max(25),
 });
-export async function POST(req: Request) {
-  const denied = await autofillAuth(req); if (denied) return denied;
+async function post(req: Request) {
   const p = S.safeParse(await req.json().catch(() => ({})));
   if (!p.success || new Set(p.data.questions.map((q) => q.id)).size !== p.data.questions.length) return NextResponse.json({ error: "Invalid questions" }, { status: 400 });
   try {
@@ -31,3 +30,5 @@ export async function POST(req: Request) {
     }));
   } catch (e) { return NextResponse.json({ error: e instanceof Error ? e.message : "Couldn’t write answers" }, { status: 502 }); }
 }
+
+export const POST = withExtension(post);

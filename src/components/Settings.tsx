@@ -7,6 +7,9 @@ import { EMPTY_PROFILE_PLACEHOLDER, type ProfileShape } from "./ProfileDetails";
 import { Button, copyText, cx, inputCls, useToast } from "./ui";
 import { ScraperSettingsSection } from "./ScraperSettings";
 import { LiveSendingSwitch } from "./LiveSendingSwitch";
+import { RulesSettings } from "./RulesSettings";
+import { ConnectAI } from "./ConnectAI";
+import { BaseResume, GmailSettings, PasswordSettings, PeopleSettings } from "./AccountSettings";
 import type { ScraperHealth, ScraperSettings } from "@/lib/scraper-settings";
 
 type Profile = ProfileShape;
@@ -72,7 +75,7 @@ const DOT_MODEL_LABEL: Record<string, string> = {
 };
 const REASON_LABEL: Record<string, string> = { off: "Off (fastest)", low: "Low", medium: "Medium", high: "High (slowest)" };
 
-export function SettingsPage({ slackThread }: { slackThread?: string }) {
+export function SettingsPage({ slackThread, owner, username }: { slackThread?: string; owner: boolean; username: string }) {
   const toast = useToast();
   const [d, setD] = useState<Data | null>(null);
   const [profileRevision, setProfileRevision] = useState(0);
@@ -133,14 +136,15 @@ export function SettingsPage({ slackThread }: { slackThread?: string }) {
   return <Shell onAdd={() => { window.location.href = "/"; }} slackThread={slackThread}>
     <div className="mx-auto max-w-4xl space-y-6 pb-24">
       <div><h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-sm text-slate-500">What the Apply Assistant knows about you, which AI writes your answers, and how dot scrapes jobs.</p></div>
+        <p className="text-sm text-slate-500">{owner ? "What the Apply Assistant knows about you, which AI writes your answers, and how dot scrapes jobs." : "Your AI, what it searches for, and the details used in applications."}</p></div>
 
+      {!owner && <><ConnectAI /><RulesSettings /><BaseResume /></>}
       <section className="rounded-2xl border border-slate-200 bg-white p-5" data-testid="ai-settings">
         <h2 className="flex items-center gap-2 font-semibold"><Sparkles className="size-4 text-indigo-600" />AI for written answers</h2>
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
           <label className="text-sm"><span className="mb-1 block text-slate-600">Provider</span>
             <select data-testid="ai-provider" className={inputCls} value={ai.provider} onChange={(e) => setAI({ ...ai, provider: e.target.value, model: isDot(e.target.value) ? DOT_MODELS[e.target.value][0] : "", reasoning: isDot(e.target.value) && ai.reasoning === "off" ? "low" : ai.reasoning })}>
-              {d.providers.map((p) => <option key={p.id} value={p.id}>{p.label}{isDot(p.id) || d.keys[p.id]?.set ? "" : " (no key)"}</option>)}
+              {d.providers.filter((p) => owner || !isDot(p.id)).map((p) => <option key={p.id} value={p.id}>{p.label}{isDot(p.id) || d.keys[p.id]?.set ? "" : " (no key)"}</option>)}
             </select></label>
           <label className="text-sm"><span className="mb-1 block text-slate-600">Model</span>
             {onDot ? <select data-testid="ai-model" className={inputCls} value={ai.model} onChange={(e) => setAI({ ...ai, model: e.target.value })}>
@@ -193,8 +197,9 @@ export function SettingsPage({ slackThread }: { slackThread?: string }) {
         </div>
       </section>
 
-      <ScraperSettingsSection key={JSON.stringify(d.scraper)} saved={d.scraper} health={d.scraperHealth} busy={busy !== ""} onSave={(scraper) => save({ scraper }, "Scraping choices saved")} />
+      <ScraperSettingsSection owner={owner} key={JSON.stringify(d.scraper)} saved={d.scraper} health={d.scraperHealth} busy={busy !== ""} onSave={(scraper) => save({ scraper }, "Scraping choices saved")} />
 
+      {!owner && <GmailSettings />}
       <section className="rounded-2xl border border-slate-200 bg-white p-5" data-testid="email-sending-settings">
         <h2 className="font-semibold">Outreach email sending</h2>
         <p className="mt-1 mb-3 text-sm text-slate-600">When on, emails you send from the Outreach page go from your Gmail. Each one still asks before it goes.</p>
@@ -217,6 +222,7 @@ export function SettingsPage({ slackThread }: { slackThread?: string }) {
           <Button data-testid="token-btn" onClick={newToken}>Add a token</Button>
         </div>
       </section>
+      {owner ? <><ConnectAI /><RulesSettings /><PeopleSettings /></> : <PasswordSettings username={username} />}
     </div>
     {dirty && <div className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 p-3 backdrop-blur">
       <div className="mx-auto flex max-w-4xl items-center justify-end gap-2"><span className="text-sm text-slate-500">Unsaved changes</span>
