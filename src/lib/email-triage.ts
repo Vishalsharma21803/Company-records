@@ -221,14 +221,22 @@ export async function runCloudEmailTriage(opts: {
       };
       try {
         const v = await judgeFn!(input);
-        let linkedJobId: string | null = row.job_id ? String(row.job_id) : null;
+        const companyMatches = (wantName: string, candidateName: string): boolean => {
+          const w = normCompany(wantName);
+          const cn = normCompany(candidateName);
+          if (w.length < 3 || cn.length < 3) return false;
+          return cn === w || (w.length >= 4 && cn.length >= 4 && (cn.includes(w) || w.includes(cn)));
+        };
+        const currentJobId = row.job_id ? String(row.job_id) : null;
+        let linkedJobId: string | null = v.category === "noise" ? null : currentJobId;
+        const mismatchPrelink = Boolean(
+          linkedJobId && v.company_name && normCompany(v.company_name).length >= 3 && input.company && !companyMatches(v.company_name, input.company)
+        );
+        if (mismatchPrelink) linkedJobId = null;
         if (!linkedJobId && v.company_name && v.category !== "noise") {
           const want = normCompany(v.company_name);
           if (want.length >= 3) {
-            const matchedCos = companyRows.filter((c) => {
-              const cn = normCompany(String(c.name));
-              return cn === want || (want.length >= 4 && (cn.includes(want) || want.includes(cn)));
-            });
+            const matchedCos = companyRows.filter((c) => companyMatches(want, String(c.name)));
             if (matchedCos.length === 1) {
               const cid = String(matchedCos[0].id);
               const coJobs = jobRows.filter((j) => String(j.company_id) === cid);
@@ -242,7 +250,7 @@ export async function runCloudEmailTriage(opts: {
         await sql.begin(async (tx) => {
           const [updated] = await tx`
             update ${sql(currentSchema())}.emails set
-              job_id = coalesce(job_id, ${linkedJobId}::uuid),
+              job_id = ${linkedJobId}::uuid,
               category = ${v.category},
               summary = ${v.summary || null},
               due_text = ${v.due},

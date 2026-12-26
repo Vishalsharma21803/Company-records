@@ -5,7 +5,7 @@
 import { setTimeout as wait } from "node:timers/promises";
 import postgres from "postgres";
 import { runAntigravity } from "./agy.mjs";
-import { SYSTEM, buildTask, extractLinks, parseVerdict, nextStage, stageKind, normCompany, storageForCategory } from "./email_triage_lib.mjs";
+import { SYSTEM, buildTask, companyMatches, extractLinks, parseVerdict, nextStage, stageKind, normCompany, resolveTriageJobId, storageForCategory } from "./email_triage_lib.mjs";
 
 const MAX_TRIES = 3;
 const MAX_RETRY_ROUNDS = 3;
@@ -41,10 +41,7 @@ async function resolveCompanyJobId(db, companyName) {
   const want = normCompany(companyName);
   if (want.length < 3) return null;
   const companies = await db`select id, name from companies`;
-  const matched = companies.filter((c) => {
-    const cn = normCompany(c.name);
-    return cn === want || (want.length >= 4 && (cn.includes(want) || want.includes(cn)));
-  });
+  const matched = companies.filter((c) => companyMatches(want, c.name));
   if (matched.length !== 1) return null;
   const jobs = await db`select id from jobs where company_id=${matched[0].id} and not archived`;
   return jobs.length === 1 ? jobs[0].id : null;
@@ -143,15 +140,22 @@ async function main() {
         await heartbeat();
       }
 
-      let linkedJobId = e.job_id;
-      if (!linkedJobId && v.company_name && v.category !== "noise") {
-        linkedJobId = await resolveCompanyJobId(db, v.company_name).catch(() => null);
-      }
+      const needsLookup = v.category !== "noise" && Boolean(v.company_name) && (
+        !e.job_id || (Boolean(e.company) && !companyMatches(v.company_name, e.company))
+      );
+      const matchedJobId = needsLookup ? await resolveCompanyJobId(db, v.company_name).catch(() => null) : null;
+      const linkedJobId = resolveTriageJobId({
+        currentJobId: e.job_id,
+        currentCompany: e.company,
+        category: v.category,
+        companyName: v.company_name,
+        matchedJobId,
+      });
       const trimmed = storageForCategory(v.category, e.body_text, e.body_html);
 
       await db.begin(async (tx) => {
         const [row] = await tx`update emails set
-            job_id=coalesce(job_id, ${linkedJobId}),
+            job_id=${linkedJobId},
             category=${v.category}, summary=${v.summary || null}, due_text=${v.due}, action_link=${v.link},
             kind=case when ${stageKind(v.kind)} <> 'other' then ${stageKind(v.kind)} else kind end,
             needs_review=case when ${v.category} in ('receipt','noise') then false else needs_review end,

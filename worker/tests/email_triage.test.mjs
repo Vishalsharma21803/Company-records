@@ -1,7 +1,7 @@
 // node --test worker/tests/email_triage.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTask, extractLinks, nextStage, parseVerdict, stageKind, storageForCategory } from "../email_triage_lib.mjs";
+import { buildTask, companyMatches, extractLinks, nextStage, parseVerdict, resolveTriageJobId, stageKind, storageForCategory } from "../email_triage_lib.mjs";
 import { judge } from "../email_triage.mjs";
 
 const links = ["https://www.hackerrank.com/test/abc123", "https://calendly.com/acme/30min"];
@@ -52,4 +52,17 @@ test("Antigravity first, Gemini only when it fails", async () => {
   assert.equal(ok.by, "antigravity"); assert.equal(ok.category, "receipt");
   const fb = await judge(email, { agy: async () => { throw new Error("down"); }, gemini: async () => '{"category":"noise","kind":"other","summary":"","due":null,"link":null}' });
   assert.equal(fb.by, "gemini"); assert.equal(fb.category, "noise");
+});
+test("companyMatches never matches stop-word-only names like Solutions India", () => {
+  assert.equal(companyMatches("ApexElement", "Solutions India Pvt. Ltd"), false);
+  assert.equal(companyMatches("Mercor", "Solutions India"), false);
+  assert.equal(companyMatches("micro1", "Solutions India"), false);
+  assert.equal(companyMatches("GSPANN Technologies", "Mongodb"), false);
+  assert.equal(companyMatches("Kenpath", "Kenpath Technologies"), true);
+});
+test("resolveTriageJobId unlinks noise and mismatched pre-linked companies", () => {
+  assert.equal(resolveTriageJobId({ currentJobId: "job-google", currentCompany: "Google", category: "noise", companyName: "Foundit", matchedJobId: null }), null);
+  assert.equal(resolveTriageJobId({ currentJobId: "job-mongo", currentCompany: "Mongodb", category: "update", companyName: "GSPANN Technologies", matchedJobId: "job-gspann" }), "job-gspann");
+  assert.equal(resolveTriageJobId({ currentJobId: "job-mongo", currentCompany: "Mongodb", category: "update", companyName: "GSPANN Technologies", matchedJobId: null }), null);
+  assert.equal(resolveTriageJobId({ currentJobId: "job-kenpath", currentCompany: "Kenpath Technologies", category: "action", companyName: "Kenpath", matchedJobId: null }), "job-kenpath");
 });

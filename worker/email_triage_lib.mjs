@@ -62,6 +62,25 @@ export function normCompany(name) {
     .replace(/[^a-z0-9]+/g, " ").trim();
 }
 
+export function companyMatches(want, candidateName) {
+  const w = normCompany(want);
+  const cn = normCompany(candidateName);
+  if (w.length < 3 || cn.length < 3) return false;
+  return cn === w || (w.length >= 4 && cn.length >= 4 && (cn.includes(w) || w.includes(cn)));
+}
+
+export function resolveTriageJobId({ currentJobId, currentCompany, category, companyName, matchedJobId }) {
+  if (category === "noise") return null;
+  const want = normCompany(companyName);
+  if (currentJobId) {
+    if (want.length >= 3 && currentCompany && !companyMatches(want, currentCompany)) {
+      return matchedJobId ?? null;
+    }
+    return currentJobId;
+  }
+  return matchedJobId ?? null;
+}
+
 export function storageForCategory(category, bodyText, bodyHtml) {
   if (category !== "noise") return { bodyText, bodyHtml };
   return { bodyText: bodyText ? String(bodyText).slice(0, 2000) : bodyText, bodyHtml: null };
