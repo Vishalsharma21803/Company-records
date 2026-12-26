@@ -38,12 +38,19 @@ def test_unmatched_filter():
 
 def test_stage():
     assert next_stage("ready", "applied_ack") == "applied"
+    assert next_stage("verify", "applied_ack") == "applied"
+    assert next_stage("verify", "interview") == "interview"
+    assert next_stage("verify", "rejection") == "rejected"
     assert next_stage("applied", "applied_ack") is None
     assert next_stage("interview", "assessment") is None
     assert next_stage("applied", "interview") == "interview"
     assert next_stage("interview", "rejection") == "rejected"
     assert next_stage("offer", "rejection") is None
     assert next_stage("tailoring", "other") is None
+
+def test_positive_move_forward_not_rejection():
+    assert classify("Application update", "We have decided to move forward with your application") == "other"
+    assert classify("Application update", "We have decided not to move forward with your application") == "rejection"
 
 if __name__ == "__main__":
     for n, f in list(globals().items()):

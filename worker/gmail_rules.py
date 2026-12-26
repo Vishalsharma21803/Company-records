@@ -7,7 +7,7 @@ ALERT_SUBJECT = re.compile(r"job alert|jobs? (for|matching) you|new jobs|recomme
 
 RULES = [
     ("offer", re.compile(r"offer letter|pleased to (extend|offer)|offer of employment|we('re| are) excited to offer", re.I)),
-    ("rejection", re.compile(r"unfortunately|regret to inform|not (be )?moving forward|decided (to|not to) (move forward|proceed)|not been selected|will not be progressing|position has been filled|other candidates whose", re.I)),
+    ("rejection", re.compile(r"unfortunately|regret to inform|not (be )?moving forward|decided not to (move forward|proceed)|not been selected|will not be progressing|position has been filled|other candidates whose", re.I)),
     ("interview", re.compile(r"\binterview\b|schedule (a|your) (call|chat|meeting)|your availability|calendar invite|technical round|hr round", re.I)),
     ("assessment", re.compile(r"assessment|coding (test|challenge|round)|hackerrank|hackerearth|codility|codesignal|mettl|online test|take-home|assignment", re.I)),
     ("applied_ack", re.compile(r"application (was |has been )?(sent|received|submitted)|application to .{1,80}? (successfully )?(sent|received|submitted)|successfully submitted|thank(s| you) for (applying|your application|your interest)|we (have )?received your application|your application to|successfully applied", re.I)),
@@ -45,7 +45,7 @@ def match_company(companies: list[tuple[str, str]], sender: str, subject: str, b
             best, best_len = cid, len(n)
     return best
 
-ORDER = ["saved", "tailoring", "ready", "blocked", "applied", "screening", "interview", "offer", "rejected", "ghosted"]
+ORDER = ["saved", "verify", "tailoring", "ready", "blocked", "applied", "screening", "interview", "offer", "rejected", "ghosted"]
 TARGET = {"applied_ack": "applied", "assessment": "screening", "interview": "interview", "rejection": "rejected", "offer": "offer"}
 
 def next_stage(current: str, kind: str):
