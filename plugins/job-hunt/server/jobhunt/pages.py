@@ -55,7 +55,7 @@ def job_data(h):
     if not jp: return None
     exp = jp.get("experienceRequirements"); mn = mx = None
     if isinstance(exp, dict):
-        try: mn = round(float(exp.get("monthsOfExperience")) / 12, 1)
+        try: mn = round(float(exp.get("monthsOfExperience")) / 6) / 2 or None   # to the half year. 0 or 1 month is a placeholder, so the text decides
         except (TypeError, ValueError): pass
     elif isinstance(exp, str) and re.search(r"\d|fresher", exp, re.I): mn, mx = T.years_label(exp)
     remote = "TELECOMMUTE" in str(jp.get("jobLocationType") or "").upper(); et = _s(jp.get("employmentType"))

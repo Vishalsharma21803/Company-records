@@ -3,7 +3,7 @@ Nothing in this file knows about any one field of work: it all comes from the ru
 import re
 from . import places as P, text as T
 
-LEVEL = [("intern", re.compile(r"\b(?:intern(?:ship)?|trainee|apprentice(?:ship)?)\b", re.I)), ("lead", re.compile(r"\b(?:lead|principal|staff|head|director|vp|vice president|chief|c[etfmo]o|architect)\b", re.I)),
+LEVEL = [("intern", re.compile(r"\b(?:intern(?:ship)?|trainee|apprentice(?:ship)?)\b", re.I)), ("lead", re.compile(r"\b(?:lead(?!\s*(?:gen|qualif|manage))|principal|staff(?=\s+(?:software|engineer|developer|data|product|designer|scientist|security|machine|back|front|full|site|platform))|head(?! office)|director|vp|vice president|chief|c[etfmo]o|architect)\b", re.I)),
          ("senior", re.compile(r"\b(?:senior|sr\.?|iii|iv)(?!\w)", re.I)), ("mid", re.compile(r"\b(?:mid[- ]?(?:level|senior)?|intermediate|ii)\b", re.I)),
          ("entry", re.compile(r"\b(?:entry[- ]level|junior|jr\.?|fresher|graduate|new grad|associate|assistant|i)(?!\w)", re.I))]
 def level(title, roles=()):
@@ -24,7 +24,7 @@ def job_types(j):
     return out or {k for k, rx in _TYPES if m and rx.search(m.group(1))}
 
 # Words that say what kind of post it is, not what the work is about. Same line = same kind of post.
-_KIND = ["developer engineer programmer coder engineering development programming", "manager management head director", "executive officer associate", "analyst analytics", "designer design", "specialist expert consultant advisor", "assistant coordinator administrator admin", "writer editor copywriter",
+_KIND = ["developer engineer programmer coder engineering development programming", "manager management head director", "executive officer associate specialist expert coordinator", "analyst analytics", "designer design", "consultant advisor", "assistant administrator admin", "writer editor copywriter",
          "teacher tutor trainer faculty lecturer instructor", "accountant accounting", "representative rep agent", "recruiter recruitment", "nurse nursing", "technician mechanic", "scientist researcher"]
 _KIND_OF = {w: i for i, l in enumerate(_KIND) for w in l.split()}
 _FILL = {"and", "or", "of", "the", "for", "in", "a", "an", "to", "with", "senior", "sr", "junior", "jr", "lead", "i", "ii", "iii", "entry", "level", "fresher", "graduate", "trainee", "intern", "internship"}
@@ -65,12 +65,16 @@ def place_ok(j, rules):
         if "remote" not in rules["work_modes"] and "hybrid" not in mode: return False, "remote, which you don't want"
         if there and want and not there & want: return False, "remote, but only in %s" % ", ".join(sorted(P.name(c) for c in there)[:3])
         if there & want: return True, None
-        return (True, None) if want or rules["global_remote"] else (False, "remote from another country")
+        if rules["global_remote"] or limit & want: return True, None
+        if P.ANYWHERE.search("%s %s" % (loc, j.get("applicant_location") or "")): return False, "remote for any country, which is off in your rules"
+        return (True, None) if want else (False, "remote from another country")   # just "Remote": unknown, so it is kept
     if there and not there & want: return False, "in %s" % ", ".join(sorted(P.name(c) for c in there)[:3])
     hybrid = "hybrid" in mode
     if mode and not hybrid and "onsite" not in rules["work_modes"]: return False, "on-site, which you don't want"
     if hybrid and "hybrid" not in rules["work_modes"]: return False, "hybrid, which you don't want"
-    if rules["cities"] and P.names_a_city(loc) and not P.in_cities(loc, rules["cities"]): return False, "in %s, not one of your cities" % loc[:40]
+    if rules["cities"] and not P.in_cities(loc, rules["cities"]):   # a place this program doesn't know may be a suburb, so it is kept
+        other = P.other_city(loc)
+        if other: return False, "in %s, not one of your cities" % other
     return True, None
 
 def pay_top(text, currency):

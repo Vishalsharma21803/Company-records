@@ -35,7 +35,7 @@ export function placeJob(j: FoundJob, rules: SearchRules, now = Date.now()): Pla
   if (j.quote && !squash(j.description).includes(squash(j.quote))) why.push("Check the quoted line: it isn’t in the description");
   const never = rules.skills_never.filter((s) => mentions(j.title, s));
   if (never.length) why.push(`Check skills: the title asks for ${never.join(", ")}`);
-  if (j.verdict === "check") why.push(j.check?.trim() ? `Check ${j.check.trim().replace(/^check\s+/i, "")}` : "Manual check");
+  if (j.verdict === "check") why.push(j.check?.trim() || "Manual check");
   return { stage: why.length ? "verify" : "ready", reasons: [...new Set(why)].map((r) => r.slice(0, 200)) };
 }
 

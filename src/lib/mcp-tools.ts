@@ -13,7 +13,7 @@ import { RulesError, changeRules, getRules, ruleHistory, undoRuleChange } from "
 import { RulesPatch, SETUP_QUESTIONS, missingRules } from "./rules-schema";
 import { EMPTY_PROFILE, allSettings, getProfile, getScraper, saveProfile } from "./settings";
 import { STAGE_KEYS, normCompany, normalizeUrl, detectPlatform } from "./stages";
-import { finishTask, takeTask, waitingTasks } from "./tasks";
+import { finishTask, openTask, takeTask, waitingTasks } from "./tasks";
 import { tenant } from "./tenant";
 import { mentions } from "./resume-facts";
 
@@ -55,11 +55,12 @@ export function buildServer(): McpServer {
 
   tool("get_started", "Call this first in any job-search conversation. Shows whether setup is finished, what is waiting, and what to do next.", {}, async () => {
     const all = await allSettings(); const rules = await getRules(all); const missing = missingRules(rules);
+    if (!all.resume_data) missing.push("résumé (save_resume)");
     const [c] = await sql`select count(*) filter (where stage='ready')::int as ready, count(*) filter (where stage='verify')::int as to_verify, count(*) filter (where stage='applied')::int as applied from jobs where not archived`;
-    const done = !!(all.setup as { completed_at?: string } | undefined)?.completed_at && !missing.length;
-    const waiting = await waitingTasks();
+    const done = !missing.length; // filled in through Settings or by their AI, either counts
+    const waiting = await waitingTasks(); const unfinished = waiting ? null : await openTask().catch(() => null);
     return ok({ user: tenant().username, setup_finished: done, missing, jobs: c, waiting_instructions: waiting, playbook_topics: TOPICS,
-      next: !done ? 'Run setup: get_playbook("setup"), then get_setup.' : waiting ? 'There are instructions waiting: get_playbook("tasks"), then next_task.' : 'Ask what they need. For new jobs: get_playbook("search").' });
+      next: !done ? 'Run setup: get_playbook("setup"), then get_setup.' : waiting ? 'There are instructions waiting: get_playbook("tasks"), then next_task.' : unfinished ? 'An instruction was started but not finished: get_playbook("tasks"), then next_task.' : 'Ask what they need. For new jobs: get_playbook("search").' });
   }, "read");
   tool("get_playbook", "How to do one part of the work properly. Read the matching topic before doing it.", { topic: z.enum(TOPICS) }, async ({ topic }) => ok(playbook(topic)), "read");
 
@@ -148,7 +149,11 @@ export function buildServer(): McpServer {
   });
 
   // ---- instructions and emails ----
-  tool("next_task", "Takes the oldest instruction the person left in the dashboard.", {}, async () => { const t = await takeTask(); return ok(t ? { id: t.id, instruction: t.instruction } : "No instructions waiting."); });
+  tool("next_task", "Takes the oldest instruction the person left in the dashboard.", {}, async () => { 
+    const t = await takeTask(); if (t) return ok({ id: t.id, instruction: t.instruction });
+    const o = await openTask(); if (!o) return ok("No instructions waiting.");
+    return ok({ nothing_new: true, started_but_not_finished: { id: o.id, instruction: o.instruction, started_minutes_ago: o.minutes }, note: "If another of the person's AI sessions is still working on this one, leave it. Otherwise continue it: look at what was already done first, then call finish_task." });
+  });
   tool("finish_task", "Reports the result of an instruction back to the dashboard.", { id, ok: z.boolean(), result: z.string().min(1).max(4000) }, async (a) => (await finishTask(a.id, a.ok, a.result)) ? ok("Saved.") : no("That instruction isn’t in progress."));
   tool("emails_to_sort", "Job emails from the person's connected Gmail that haven't been sorted yet.", { limit: z.number().int().min(1).max(15).default(10) }, async (a) => ok(await sql`select e.id, e.from_name, e.from_addr, e.subject, left(coalesce(e.body_text, e.snippet, ''), 5000) as text, e.received_at, c.name as company, j.title as job_title
       from emails e left join jobs j on j.id=e.job_id left join companies c on c.id=j.company_id where e.triage_state in ('pending','failed') order by e.received_at desc nulls last limit ${a.limit}`), "read");

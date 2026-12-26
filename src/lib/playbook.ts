@@ -25,14 +25,14 @@ const TEXT: Record<Topic, string> = {
   search: `Finding jobs
 1. Call get_setup if setup isn't finished; otherwise call start_search. It runs on this computer in the background and usually takes 5–25 minutes. Check with search_status, waiting at least a minute between checks.
 2. The search already removed closed jobs, duplicates, scams, wrong places and wrong job types, and opened every page to check the job is still open. Don't redo that by hand.
-3. Call get_shortlist and judge every job in it (topic "judge"), page by page until none are left. Send decisions with save_decisions as you go, so nothing is lost if you are interrupted.
+3. Call get_shortlist and judge every job in it (topic "judge"), page by page until none are left. Send decisions with save_decisions after each page, so nothing is lost if you are interrupted. Strong matches are saved at once; "check" jobs wait until all are judged, so weaker jobs don't use up the day's places.
 4. Report: how many were found, how many were saved as Ready, how many need a check and why, what each source gave, what it cost, and which sources failed. If fewer jobs were saved than asked for, say so and why. Never lower the bar to reach the number.
 5. If the search stopped at the daily spending limit, say that. Only the person can raise it.`,
 
   judge: `Judging a job
 Read the whole description. Decide from what the job asks for, not from the title alone. For each job choose:
 - "fit": they could do this job now. The main duties match work they have done, they have most of the required skills, and the experience asked is within their limit.
-- "check": probably right, but one named thing needs a human look (experience not stated, very short description, unclear location). Say what to check.
+- "check": probably right, but one named thing needs a human look (experience not stated, very short description, unclear location). Say what to check, as a full sentence or question they can act on.
 - "skip": not right. Say why.
 How strict to be (strictness in the rules):
 - strict: "fit" only when nearly every required skill is known and the role is one they named.

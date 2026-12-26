@@ -14,7 +14,7 @@ LOCAL = [
     tool("start_search", "Starts a job search on this computer, using the person's rules and sources from Settings. Runs in the background, usually 5-25 minutes. Read get_playbook(\"search\") first."),
     tool("search_status", "How the latest search is going, and its results per source, costs and problems once it's finished. Wait at least a minute between checks.", read=True),
     tool("get_shortlist", "The next jobs from the latest search that still need a decision, with full descriptions. Judge them all, save the decisions, then call it again until none are left. Read get_playbook(\"judge\") first.", {"count": {"type": "integer", "minimum": 1, "maximum": 10, "default": 5}}, read=True),
-    tool("save_decisions", "Saves your decisions on shortlisted jobs and puts the good ones on the dashboard, with the proof this computer collected.", {"decisions": {"type": "array", "minItems": 1, "maxItems": 25, "items": {"type": "object", "additionalProperties": False, "required": ["id", "verdict", "reason"], "properties": {
+    tool("save_decisions", "Saves your decisions on shortlisted jobs and puts the good ones on the dashboard, with the proof this computer collected. \"check\" jobs are kept until all are judged, so better matches get the day's places first.", {"last": {"type": "boolean", "default": False, "description": "True only if you're stopping before every job is judged"}, "decisions": {"type": "array", "maxItems": 25, "items": {"type": "object", "additionalProperties": False, "required": ["id", "verdict", "reason"], "properties": {
         "id": {"type": "integer", "description": "The job's id in the shortlist"}, "verdict": {"type": "string", "enum": ["fit", "check", "skip"]}, "reason": S(minLength=20, maxLength=1000, description="What matches and what doesn't, in one or two sentences"),
         "check": S(maxLength=200, description="For \"check\": what the person should look at"), "quote": S(maxLength=500, description="Copied exactly from the description: the line about experience, or the one that decided it"),
         "match_pct": {"type": "integer", "minimum": 0, "maximum": 100}, "min_years": {"type": ["number", "null"], "description": "Only to correct the number of years found, with a quote that shows it"},
@@ -51,7 +51,7 @@ def start_search():
     cfg = config.load(); keys = [n for n, k in (("Treg", "treg_key"), ("Bright Data", "brightdata_key")) if cfg.get(k)]
     return {"started": True, "run_id": rid, "keys_on_this_computer": keys or "none, so only the free sources are searched", "next": "Check with search_status in a few minutes. It keeps running if this chat is closed."}
 def waiting(state):
-    d = X.runs_dir() / state["run_id"]; done = X.read(d / "decisions.json", {}); return [j for j in X.read(d / "shortlist.json", []) if str(j["id"]) not in done], done, d
+    d = X.runs_dir() / state["run_id"]; done, held = X.read(d / "decisions.json", {}), X.read(d / "held.json", {}); return [j for j in X.read(d / "shortlist.json", []) if str(j["id"]) not in done and str(j["id"]) not in held], done, d
 def search_status():
     s = X.latest()
     if not s: return "No search has been run on this computer yet."
@@ -68,30 +68,36 @@ def get_shortlist(count=5):
         d = j.get("description") or ""; show.append({**{k: j.get(k) for k in ("id", "title", "company", "platform", "location", "work_mode", "employment_type", "salary", "posted_at", "applicants", "url", "skills_seen", "skills_never_seen", "also_on") if j.get(k)},
             "still_open": j["open_status"], "open_evidence": j["open_evidence"], "min_years_found": j.get("min_years"), "description": d[:8000] + (" …(cut)" if len(d) > 8000 else "") if d else "(no description could be read: use \"check\" or \"skip\")"})
     return {"search": s["run_id"], "note": OUTSIDE, "jobs": show, "left_after_these": max(0, len(left) - len(show)), "decided": len(done)}
-def save_decisions(decisions):
+def save_decisions(decisions=(), last=False):
+    """Strong matches are saved straight away. "check" ones are kept here until every job is judged, so they can't use up the day's places first."""
     s = finished(); left, done, d = waiting(s); by = {j["id"]: j for j in left}; bad = [x["id"] for x in decisions if x["id"] not in by]
     if bad: raise dashboard.DashboardError("Nothing was saved. These ids aren't waiting for a decision: %s. Call get_shortlist for the current ones." % ", ".join(map(str, bad)))
     if len({x["id"] for x in decisions}) != len(decisions): raise dashboard.DashboardError("Nothing was saved. Send one decision per job.")
-    judged, results = X.Judged(), []
-    for i in range(0, len(decisions), 8):
-        part = decisions[i:i + 8]; send = []
-        for x in part:
-            j = by[x["id"]]; keep = ("url", "apply_url", "title", "company", "platform", "external_id", "location", "work_mode", "posted_at", "applicants", "easy_apply", "salary", "source", "also_on")
-            row = {k: j[k] for k in keep if j.get(k) not in (None, "")}; cut = {"title": 300, "company": 200, "external_id": 200, "location": 300, "salary": 200, "work_mode": 40}
-            row.update({k: str(row[k])[:n] for k, n in cut.items() if k in row}); row.setdefault("company", "Not named")
-            row.update(description=(j.get("description") or "")[:40000], open={"status": j["open_status"], "evidence": j["open_evidence"][:400], "checked_at": j["checked_at"]}, verdict=x["verdict"], reason=x["reason"],
-                       min_years=x["min_years"] if x.get("min_years") is not None and x.get("quote") else j.get("min_years"))
-            yrs = row["min_years"]; row["experience"] = "Not stated" if yrs is None else "%g+ years" % yrs if yrs else "Fresher / 0 years"
-            row.update({k: x[k] for k in ("quote", "check", "match_pct", "skills_matched", "skills_missing") if x.get(k) not in (None, "")}); send.append(row)
-        got = dashboard.call("save_jobs", {"run_id": s["run_id"], "jobs": send})
+    held = X.read(d / "held.json", {}); held.update({str(x["id"]): x for x in decisions}); X.write(d / "held.json", held)
+    final = last or len(by) == len(decisions); order = {"skip": 0, "fit": 1, "check": 2}
+    now = sorted((x for x in held.values() if final or x["verdict"] != "check"), key=lambda x: (order[x["verdict"]], -(x.get("match_pct") or 0), x["id"]))
+    jobs = {j["id"]: j for j in X.read(d / "shortlist.json", [])}; judged, results = X.Judged(), []
+    for i in range(0, len(now), 8):
+        part = now[i:i + 8]; got = dashboard.call("save_jobs", {"run_id": s["run_id"], "jobs": [to_send(jobs[x["id"]], x) for x in part]})
         for x, g in zip(part, got):
-            if g["result"] == "over_limit": results.append({"id": x["id"], **{k: g[k] for k in ("title", "company", "result", "note") if k in g}}); continue   # stays waiting for tomorrow
-            if x["verdict"] == "skip": judged.add(by[x["id"]])
-            done[str(x["id"])] = {"verdict": x["verdict"], "reason": x["reason"], "result": g["result"]}; results.append({"id": x["id"], **{k: g[k] for k in ("title", "company", "result", "note") if k in g}})
-        X.write(d / "decisions.json", done)
+            results.append({"id": x["id"], **{k: g[k] for k in ("title", "company", "result", "note") if k in g}})
+            if g["result"] == "over_limit": continue   # stays in held.json, and the next search looks at it again
+            if x["verdict"] == "skip": judged.add(jobs[x["id"]])
+            done[str(x["id"])] = {"verdict": x["verdict"], "reason": x["reason"], "result": g["result"]}; held.pop(str(x["id"]))
+        X.write(d / "decisions.json", done); X.write(d / "held.json", held)
     n = lambda r: sum(v["result"] == r for v in done.values()); s["saved"] = {"ready": n("ready"), "to_verify": n("verify"), "skipped": n("skipped"), "duplicate": n("duplicate"), "refused": n("refused")}
-    X.write(d / "state.json", s); X.send_report(dict(s), [], dashboard.call)
-    return {"results": results, "still_waiting": len(waiting(s)[0]), "totals": s["saved"]}
+    X.write(d / "state.json", s); X.send_report(dict(s), [], dashboard.call); out = {"results": results, "still_waiting": len(waiting(s)[0]), "totals": s["saved"]}
+    if held and final: out["not_saved_today"] = "%d didn't fit in today's limit. The next search brings them back." % len(held)
+    elif held: out["kept_until_all_are_judged"] = "%d. Stronger matches get today's places first. Judge the rest, or call save_decisions with last=true if you stop here." % len(held)
+    return out
+def to_send(j, x):
+    keep = ("url", "apply_url", "title", "company", "platform", "external_id", "location", "work_mode", "posted_at", "applicants", "easy_apply", "salary", "source", "also_on")
+    row = {k: j[k] for k in keep if j.get(k) not in (None, "")}; cut = {"title": 300, "company": 200, "external_id": 200, "location": 300, "salary": 200, "work_mode": 40}
+    row.update({k: str(row[k])[:n] for k, n in cut.items() if k in row}); row.setdefault("company", "Not named")
+    row.update(description=(j.get("description") or "")[:40000], open={"status": j["open_status"], "evidence": j["open_evidence"][:400], "checked_at": j["checked_at"]}, verdict=x["verdict"], reason=x["reason"],
+               min_years=x["min_years"] if x.get("min_years") is not None and x.get("quote") else j.get("min_years"))
+    yrs = row["min_years"]; row["experience"] = "Not stated" if yrs is None else "%g+ years" % yrs if yrs else "Fresher / 0 years"
+    row.update({k: x[k] for k in ("quote", "check", "match_pct", "skills_matched", "skills_missing") if x.get(k) not in (None, "")}); return row
 RUN = {"connect_help": connect_help, "start_search": start_search, "search_status": search_status, "get_shortlist": get_shortlist, "save_decisions": save_decisions, "find_contacts": lambda **a: contacts.find(**a)}
 
 def check(schema, args):

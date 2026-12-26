@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:platform": "playwright test -c playwright.platform.config.ts",
+    "test:plugin": "python3 -m unittest discover -s plugins/job-hunt/server/tests"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

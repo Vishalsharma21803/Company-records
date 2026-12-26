@@ -2,7 +2,7 @@
 import re
 # code: (name, Indeed site, words that place a job there)
 C = {
- "IN": ("India", "in", r"india|bengaluru|bangalore|hyderabad|pune|mumbai|navi mumbai|bombay|chennai|madras|(?:new )?delhi|noida|gurugram|gurgaon|kolkata|ahmedabad|chandigarh|mohali|indore|jaipur|kochi|cochin|coimbatore|lucknow|bhubaneswar|trivandrum|thiruvananthapuram|nagpur|vadodara|surat|mysore|mysuru|visakhapatnam|vizag|bhopal|dehradun|ludhiana|nashik|patna|ranchi|raipur|kanpur|goa|ncr|karnataka|maharashtra|telangana|tamil nadu|haryana|uttar pradesh|kerala|gujarat|west bengal|rajasthan|punjab|madhya pradesh|andhra pradesh|odisha"),
+ "IN": ("India", "in", r"india|bengaluru|bangalore|hyderabad|pune|mumbai|navi mumbai|bombay|chennai|madras|(?:new )?delhi|noida|gurugram|gurgaon|kolkata|ahmedabad|chandigarh|mohali|indore|jaipur|kochi|cochin|coimbatore|lucknow|bhubaneswar|trivandrum|thiruvananthapuram|nagpur|vadodara|surat|mysore|mysuru|visakhapatnam|vizag|bhopal|dehradun|ludhiana|nashik|patna|ranchi|raipur|kanpur|goa|ncr|thane|agra|madurai|salem|bareilly|ahmednagar|aurangabad|meerut|varanasi|allahabad|prayagraj|gwalior|jabalpur|jodhpur|udaipur|kota|ajmer|amritsar|jalandhar|panchkula|zirakpur|ghaziabad|faridabad|guwahati|vijayawada|guntur|tirupati|warangal|hubli|mangalore|mangaluru|belgaum|tiruchirappalli|trichy|tirupur|erode|vellore|pondicherry|puducherry|kozhikode|calicut|thrissur|rajkot|bhavnagar|gandhinagar|jamnagar|anand|kolhapur|solapur|sangli|amravati|jamshedpur|dhanbad|cuttack|siliguri|durgapur|asansol|jammu|srinagar|shimla|haridwar|roorkee|moradabad|aligarh|karnataka|maharashtra|telangana|tamil nadu|haryana|uttar pradesh|kerala|gujarat|west bengal|rajasthan|punjab|madhya pradesh|andhra pradesh|odisha"),
  "US": ("United States", "www", r"united states|usa|u\.s\.a?\.?|new york|san francisco|los angeles|seattle|austin|boston|chicago|denver|atlanta|dallas|houston|miami|philadelphia|san diego|san jose, ca|palo alto|mountain view|washington,? d\.?c\.?|california|texas|florida|massachusetts|colorado|illinois|north carolina|pennsylvania|virginia|ohio|michigan|arizona|[a-z .]+, (?:al|ak|az|ar|ca|co|ct|de|fl|ga|hi|id|il|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy)\b"),
  "GB": ("United Kingdom", "uk", r"united kingdom|uk|u\.k\.|great britain|england|scotland|wales|northern ireland|london|manchester|birmingham|edinburgh|glasgow|bristol|leeds|liverpool|cambridge|oxford|belfast|cardiff"),
  "CA": ("Canada", "ca", r"canada|toronto|vancouver|montr[eé]al|ottawa|calgary|edmonton|waterloo|ontario|british columbia|qu[eé]bec|alberta"),
@@ -67,7 +67,9 @@ def countries_in(text):
     return out
 
 CITY_ALIAS = {"bangalore": "bengaluru", "gurgaon": "gurugram", "new delhi": "delhi", "bombay": "mumbai", "madras": "chennai", "cochin": "kochi", "trivandrum": "thiruvananthapuram", "calcutta": "kolkata", "mysore": "mysuru", "vizag": "visakhapatnam"}
-NEAR = {"delhi ncr": ["delhi", "noida", "gurugram", "ghaziabad", "faridabad", "ncr"], "ncr": ["delhi", "noida", "gurugram", "ghaziabad", "faridabad", "ncr"]}
+_NCR = ["delhi", "noida", "gurugram", "ghaziabad", "faridabad", "ncr"]
+NEAR = {"delhi ncr": _NCR, "ncr": _NCR, "mumbai": ["mumbai", "thane", "vasai", "virar", "panvel", "kalyan", "dombivli", "mira road"], "pune": ["pune", "pimpri", "chinchwad", "hinjewadi", "hinjawadi"], "london": ["london", "croydon"], "san francisco": ["san francisco", "bay area", "oakland"], "new york": ["new york", "nyc", "brooklyn", "manhattan"]}
+_AREAS = set("india ncr karnataka maharashtra telangana haryana kerala gujarat rajasthan punjab odisha california texas florida massachusetts colorado illinois pennsylvania virginia ohio michigan arizona usa uk england scotland wales ontario alberta canada queensland".split()) | {"tamil nadu", "uttar pradesh", "west bengal", "madhya pradesh", "andhra pradesh", "united states", "north carolina", "united kingdom", "great britain", "northern ireland", "british columbia", "new south wales", "u.s.", "u.k."} | {v[0].lower() for v in C.values()}
 def city(s):
     s = " ".join((s or "").lower().split())
     for k, v in CITY_ALIAS.items(): s = re.sub(r"\b%s\b" % k, v, s)
@@ -76,8 +78,10 @@ def in_cities(location, cities):
     loc = city(location); want = []
     for c in cities: want += NEAR.get(city(c), [city(c)])
     return any(re.search(r"(?<!\w)%s(?!\w)" % re.escape(w), loc) for w in want)
-def names_a_city(location):
-    """True when the text says more than a country or 'remote'."""
-    t = re.sub(r"\b(?:remote|hybrid|on-?site|in office|worldwide|anywhere|multiple locations|various|pan)\b|[^\w\s]", " ", location or "", flags=re.I)
-    for v in C.values(): t = re.sub(r"\b%s\b" % re.escape(v[0]), " ", t, flags=re.I)
-    return bool(re.search(r"[^\W\d_]{3,}", t))
+def other_city(location):
+    """The first city this program knows in a location text, or None. States and countries don't count."""
+    for code in countries_in(location):
+        for m in _RX[code].finditer(location or "") if code in _RX else ():
+            if m.group(0).lower() not in _AREAS and not re.fullmatch(r"[a-z .]+, [a-z]{2}", m.group(0), re.I): return m.group(0)
+            if re.search(r", [A-Z]{2}$", m.group(0)): return m.group(0)
+    return None

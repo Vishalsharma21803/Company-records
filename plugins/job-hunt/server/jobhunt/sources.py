@@ -84,8 +84,8 @@ def shine(q, page): return "https://www.shine.com/job-search/%s-jobs%s%s?sort=1"
 def read_shine(h, q):
     out = []
     for c in pages.cards(h, "https://www.shine.com", r"^/jobs/[^/]+/[^/]+/\d+"):
-        ln = c["lines"]
-        out.append(listing("Shine", "Shine", c["url"], external_id=re.search(r"/(\d+)$", c["url"]).group(1), title=c["title"], company=ln[1] if len(ln) > 1 else None, years_min=T.years_label(_find(ln, EXP))[0], age_days=T.age_days(_find(ln, AGE))))
+        ln = c["lines"]; co = next((l for l in ln if l != c["title"] and not re.search(AGE, l, re.I) and not re.match(r"(?:\d|new$|hot$|urgent|featured)", l, re.I)), None)
+        out.append(listing("Shine", "Shine", c["url"], external_id=re.search(r"/(\d+)$", c["url"]).group(1), title=c["title"], company=co, years_min=T.years_label(_find(ln, EXP))[0], age_days=T.age_days(_find(ln, AGE))))
     return out
 
 def apna(q, page): return "https://apna.co/jobs/%s-jobs%s%s" % (slug(q.role), "-in-" + slug(q.city) if q.city else "", "?page=%d" % page if page > 1 else "")

@@ -21,6 +21,11 @@ export async function takeTask(): Promise<Task | null> {
     returning id, instruction, status, result, created_at, finished_at`;
   return r ? out(r) : null;
 }
+/** Taken but not finished, so an AI that was closed halfway can pick it up again without waiting for the 2 hours. */
+export async function openTask(): Promise<(Task & { minutes: number }) | null> {
+  const [r] = await sql`select id, instruction, status, result, created_at, finished_at, round(extract(epoch from now() - started_at) / 60)::int as minutes from agent_tasks where status = 'working' order by started_at limit 1`;
+  return r ? { ...out(r), minutes: r.minutes } : null;
+}
 export async function finishTask(id: string, ok: boolean, result: string) {
   return (await sql`update agent_tasks set status = ${ok ? "done" : "failed"}, result = ${result}, finished_at = now() where id = ${id} and status = 'working'`).count > 0;
 }

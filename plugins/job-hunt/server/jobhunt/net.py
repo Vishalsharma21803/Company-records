@@ -123,6 +123,7 @@ def _site_refused(r):
     t = json.dumps(b)[:3000].lower()
     return bool(b.get("failure") or b.get("ladder")) or "upstream" in t or "site refused" in t
 
+PAGE_COST = 0.005   # the most one page may cost; hard sites cost $0.0037
 class Treg:
     name = "treg"
     _slots = threading.BoundedSemaphore(6)
@@ -147,10 +148,10 @@ class Treg:
             try: return r.json()
             except ValueError: raise RuntimeError("Treg %s: the reply wasn't readable" % endpoint) from None
     def lite(self, url, fmt="html", source=None):
-        d = self.call("litescrape.web.fetch", None, "GET", {"url": url, "respond_with": fmt}, source=source)
+        d = self.call("litescrape.web.fetch", None, "GET", {"url": url, "respond_with": fmt}, max_cost=PAGE_COST, source=source)
         return d.get("content") or d.get("text") or d.get("html") or ""
     def crawl(self, url, fmt="html", source=None, country=None):
-        d = self.call("crawl4ai.web.scrape", {"url": url + ("&" if "?" in url else "?") + "_cb=%d" % time.time(), "format": fmt, "country": (country or "in").lower()}, source=source)
+        d = self.call("crawl4ai.web.scrape", {"url": url + ("&" if "?" in url else "?") + "_cb=%d" % time.time(), "format": fmt, "country": (country or "in").lower()}, max_cost=PAGE_COST, source=source)
         d = d["data"] if isinstance(d.get("data"), dict) else d
         if d.get("engine") == "cache" or d.get("cache") == "archive": raise RuntimeError("only an old copy of the page was available")
         return d.get("html") or d.get("markdown") or ""

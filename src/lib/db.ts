@@ -30,6 +30,7 @@ export function clientFor(schema: string): postgres.Sql {
     connect_timeout: 15,
     connection: { search_path: `${schema},pg_catalog` },
     types: { bigint: postgres.BigInt },
+    onnotice: () => {}, // "already exists, skipping" while a new workspace is created
   });
   pools.set(schema, client);
   for (const [name, old] of pools) {

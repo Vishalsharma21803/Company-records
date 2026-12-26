@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { readFileSync, writeFileSync } from "node:fs";
 import { RESUME, RULES, job, newUser, owner, pluginFor } from "./helpers";
 
 test("the AI can set a person up, and rule changes can be undone from the dashboard", async () => {
@@ -6,6 +7,10 @@ test("the AI can set a person up, and rule changes can be undone from the dashbo
   const tools = (await (await p.rpc("tools/list", {})).json()).result.tools as { name: string; _meta?: { internal?: boolean } }[];
   expect(tools.filter((t) => t._meta?.internal).map((t) => t.name).sort()).toEqual(["known_jobs", "save_jobs", "save_run", "search_config"]);
   expect(tools.some((t) => /send|delete/i.test(t.name))).toBe(false);
+  // the plugin ships this list, so an AI sees the tools before the computer is connected. After a tool change: UPDATE_TOOLS=1 npm run test:platform
+  const file = "plugins/job-hunt/server/tools.json", now = tools.filter((t) => !t._meta?.internal).map((t) => Object.fromEntries(["name", "description", "inputSchema", "annotations"].filter((k) => k in t).map((k) => [k, t[k as "name"]])));
+  if (process.env.UPDATE_TOOLS) writeFileSync(file, JSON.stringify(now, null, 1) + "\n");
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(now);
   expect((await p.call("get_started")).data.setup_finished).toBe(false);
   expect((await p.call("get_setup")).data.still_missing).toEqual(["roles", "skills_know", "countries"]);
   expect((await p.call("finish_setup")).error).toBe(true);
@@ -54,6 +59,7 @@ test("contacts and instructions", async () => {
   expect((await p.call("save_contacts", { job_id: id, contacts: [c("Rita"), c("Rita"), c("Sam")] })).data).toMatchObject({ saved: ["Rita"] }); expect((await p.call("save_contacts", { job_id: id, contacts: [c("Bad", { linkedin_url: "https://evil.example/in/x" })] })).error).toBe(true);
   await u.c.post("/api/tasks", { data: { instruction: "Find jobs in Pune" } }); await u.c.post("/api/tasks", { data: { instruction: "Second" } });
   const two = await Promise.all([p.call("next_task"), p.call("next_task")]); expect(new Set(two.map((t) => t.data.id)).size).toBe(2); // never the same one twice
+  expect((await p.call("next_task")).data).toMatchObject({ nothing_new: true, started_but_not_finished: { started_minutes_ago: 0 } }); // left halfway: offered, but marked as already started
   const first = two.find((t) => t.data.instruction === "Find jobs in Pune")!; expect((await p.call("finish_task", { id: first.data.id, ok: true, result: "Saved 3 jobs." })).error).toBe(false); expect((await p.call("finish_task", { id: first.data.id, ok: true, result: "again" })).error).toBe(true);
   expect((await (await u.c.get("/api/tasks")).json()).tasks.find((t: { id: string }) => t.id === first.data.id)).toMatchObject({ status: "done", result: "Saved 3 jobs." });
 });

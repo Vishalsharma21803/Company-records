@@ -28,7 +28,7 @@ const shape = {
   cities: words(30),
   work_modes: z.array(z.enum(WORK_MODES)).max(3),
   global_remote: z.boolean(),
-  salary_min: z.number().min(0).max(1e9).nullable(),
+  salary_min: z.number().min(0).max(1e9).nullable().describe("Lowest pay for a whole year, as a full number (4 lakh = 400000). Jobs that don't state pay are kept"),
   salary_currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, "Use a three-letter currency, like INR or USD"),
   max_age_days: z.number().int().min(1).max(90),
   jobs_per_day: z.number().int().min(1).max(100),
