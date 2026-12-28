@@ -60,7 +60,7 @@ export function PageSwitcher({ pages }: { pages: Page[] }) {
       </div>
       <ul className="space-y-0.5 p-2">
         {matches.map(({ href, label, icon: Icon }, index) => (
-          <li key={href}><Link href={href} onClick={() => modal.current?.close()} className={cx("flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-slate-700 hover:bg-slate-100", index === active && "bg-indigo-50 text-indigo-700")} aria-current={path === href ? "page" : undefined}><Icon className="size-4" />{label}<ArrowUpRight className="ml-auto size-3.5" /></Link></li>
+          <li key={href}><Link href={href} prefetch={false} onClick={() => modal.current?.close()} className={cx("flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-slate-700 hover:bg-slate-100", index === active && "bg-indigo-50 text-indigo-700")} aria-current={path === href ? "page" : undefined}><Icon className="size-4" />{label}<ArrowUpRight className="ml-auto size-3.5" /></Link></li>
         ))}
         {!matches.length && <li className="p-2 text-sm text-slate-600" role="status">No pages match.</li>}
       </ul>

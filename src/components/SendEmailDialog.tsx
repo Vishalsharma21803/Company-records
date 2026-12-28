@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertCircle, AlertTriangle, CheckCircle2, ExternalLink, Loader2, Paperclip, Send } from "lucide-react";
 import { isAppliedStage } from "@/lib/stages";
 import { hasMarkdownLinks } from "@/lib/email-links";
@@ -30,24 +30,72 @@ export function SendEmailDialog({ target, mode: initialMode, sentToday, cap, onC
   const [sendBeforeApply, setSendBeforeApply] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const inFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => () => { mountedRef.current = false; }, []);
   const needsRisky = !["verified", "published"].includes(String(target.email_status));
   const applied = target.job_stage ? isAppliedStage(target.job_stage) : true;
   const stageLabel = target.job_stage ? (STAGE_LABEL[target.job_stage] ?? target.job_stage) : "";
   const capped = sentToday >= cap;
   const canSend = !busy && !capped && !!target.attachment && subject.trim() && body.trim() && (!needsRisky || risky) && (applied || sendBeforeApply);
+  async function checkServerStatus(): Promise<{ status: "sent" | "sending" | "failed" | "none"; sent_today: number } | null> {
+    const qs = new URLSearchParams({ referral_id: target.referral_id, kind: target.kind });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const check = await fetch(`/api/outreach/send?${qs}`, { cache: "no-store" });
+        if (!check.ok) return null;
+        const data = (await check.json()) as { status?: "sent" | "sending" | "failed" | "none"; sent_today?: number };
+        if (data.status === "sending" && attempt === 0) {
+          await new Promise((res) => setTimeout(res, 1200));
+          continue;
+        }
+        return { status: data.status ?? "none", sent_today: data.sent_today ?? sentToday };
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
   async function send() {
-    if (!canSend) return;
+    if (!canSend || inFlightRef.current) return;
+    inFlightRef.current = true;
     setBusy(true); setErr("");
-    const r = await fetch("/api/outreach/send", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ referral_id: target.referral_id, kind: target.kind, subject, body, confirm: true, expected_mode: mode, confirm_risky: needsRisky ? risky : undefined }) });
-    const d = await r.json().catch(() => ({}));
-    setBusy(false);
-    if (!r.ok) { setErr(d.error || "Couldn't send"); return; }
-    toast(d.mode === "live" ? `Email sent to ${target.name}` : `Test mode: email recorded, not sent`);
-    onSent(d); onClose();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 65_000);
+    try {
+      const r = await fetch("/api/outreach/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify({ referral_id: target.referral_id, kind: target.kind, subject, body, confirm: true, expected_mode: mode, confirm_risky: needsRisky ? risky : undefined }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!mountedRef.current) return;
+      if (!r.ok) { setErr(d.error || `Couldn't send (HTTP ${r.status})`); return; }
+      toast(d.mode === "live" ? `Email sent to ${target.name}` : `Test mode: email recorded, not sent`);
+      onSent(d); onClose();
+    } catch (e) {
+      const server = await checkServerStatus();
+      if (!mountedRef.current) return;
+      if (server?.status === "sent") {
+        toast(mode === "live" ? `Email sent to ${target.name} (confirmed after connection drop)` : `Test mode: email recorded, not sent`);
+        onSent({ sent_today: server.sent_today }); onClose();
+        return;
+      }
+      if (server?.status === "sending") {
+        setErr("Still finishing on the server — wait a few seconds and check Waiting / Gmail Sent before retrying.");
+        return;
+      }
+      const msg = e instanceof Error && e.name === "AbortError" ? "Request timed out after 65s" : (e instanceof Error ? e.message : "Network error");
+      setErr(`Connection error (${msg}). Nothing was sent — safe to retry.`);
+    } finally {
+      clearTimeout(timer);
+      inFlightRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
   }
   return (
-    <Modal title={target.kind === "followup" ? "Send follow-up email?" : "Send this email?"} onClose={onClose}>
+    <Modal title={target.kind === "followup" ? "Send follow-up email?" : "Send this email?"} onClose={() => { if (!busy) onClose(); }}>
       <div className="space-y-3" data-testid="send-dialog">
         <div className={cx("flex items-start gap-2 rounded-lg px-3 py-2 text-sm", mode === "live" ? "bg-amber-50 text-amber-900 ring-1 ring-amber-200" : "bg-slate-100 text-slate-700")} data-testid="send-mode">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
@@ -104,7 +152,7 @@ export function SendEmailDialog({ target, mode: initialMode, sentToday, cap, onC
         <p className={cx("text-xs", capped ? "font-semibold text-rose-700" : "text-slate-500")} data-testid="send-count">Emails today: {sentToday}/{cap}{capped && " · daily limit reached"}</p>
         {err && <p className="text-sm text-rose-600" role="alert" data-testid="send-error">{err}</p>}
         <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" disabled={busy} onClick={() => { if (!busy) onClose(); }}>Cancel</Button>
           <Button variant="primary" data-testid="send-now" disabled={!canSend} onClick={send}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}Send now</Button>
         </div>
       </div>

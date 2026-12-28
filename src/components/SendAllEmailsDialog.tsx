@@ -36,8 +36,10 @@ export function SendAllEmailsDialog({
   onDone: () => void;
 }) {
   const toast = useToast();
+  // Snapshot targets on mount so background reload() after sending never removes rows from the summary view.
+  const [snapshotTargets] = useState(targets);
   const remaining = Math.max(0, cap - sentToday);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set(targets.slice(0, remaining).map((t) => t.referral_id)));
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set(snapshotTargets.slice(0, remaining).map((t) => t.referral_id)));
   const [confirmRisky, setConfirmRisky] = useState(false);
   const [confirmNotApplied, setConfirmNotApplied] = useState(false);
   const [running, setRunning] = useState(false);
@@ -46,8 +48,9 @@ export function SendAllEmailsDialog({
   const [results, setResults] = useState<Record<string, ItemResult>>({});
   const [stopError, setStopError] = useState("");
   const stopRef = useRef(false);
+  const inFlightRef = useRef(false);
 
-  const selectedTargets = useMemo(() => targets.filter((t) => selectedIds.has(t.referral_id)), [targets, selectedIds]);
+  const selectedTargets = useMemo(() => snapshotTargets.filter((t) => selectedIds.has(t.referral_id)), [snapshotTargets, selectedIds]);
   const riskySelected = useMemo(
     () => selectedTargets.filter((t) => !["verified", "published"].includes(String(t.email_status))),
     [selectedTargets],
@@ -89,7 +92,8 @@ export function SendAllEmailsDialog({
   }
 
   async function runBatch() {
-    if (!canStart) return;
+    if (!canStart || inFlightRef.current) return;
+    inFlightRef.current = true;
     stopRef.current = false;
     setRunning(true);
     setStopError("");
@@ -107,10 +111,13 @@ export function SendAllEmailsDialog({
       }
       setResults((prev) => ({ ...prev, [t.referral_id]: { state: "sending" } }));
       const needsRisky = !["verified", "published"].includes(String(t.email_status));
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 65_000);
       try {
         const r = await fetch("/api/outreach/send", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: ctrl.signal,
           body: JSON.stringify({
             referral_id: t.referral_id,
             kind: t.kind,
@@ -124,7 +131,7 @@ export function SendAllEmailsDialog({
         const d = await r.json().catch(() => ({}));
         if (!r.ok) {
           failed++;
-          const errMsg = d.error || "Couldn't send";
+          const errMsg = d.error || `Couldn't send (HTTP ${r.status})`;
           setResults((prev) => ({ ...prev, [t.referral_id]: { state: "failed", error: errMsg } }));
           if (RUN_WIDE_STOP_CODES.has(String(d.code))) {
             setStopError(errMsg);
@@ -134,13 +141,43 @@ export function SendAllEmailsDialog({
           sent++;
           setResults((prev) => ({ ...prev, [t.referral_id]: { state: "sent" } }));
         }
-      } catch {
-        failed++;
-        setResults((prev) => ({ ...prev, [t.referral_id]: { state: "failed", error: "Network error" } }));
+      } catch (e) {
+        let serverStatus: "sent" | "sending" | "failed" | "none" = "none";
+        const qs = new URLSearchParams({ referral_id: t.referral_id, kind: t.kind });
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const check = await fetch(`/api/outreach/send?${qs}`, { cache: "no-store" });
+            if (check.ok) {
+              const data = (await check.json()) as { status?: "sent" | "sending" | "failed" | "none" };
+              serverStatus = data.status ?? "none";
+              if (serverStatus === "sending" && attempt === 0) {
+                await new Promise((res) => setTimeout(res, 1200));
+                continue;
+              }
+            }
+          } catch {
+            /* ignore */
+          }
+          break;
+        }
+        if (serverStatus === "sent") {
+          sent++;
+          setResults((prev) => ({ ...prev, [t.referral_id]: { state: "sent" } }));
+        } else if (serverStatus === "sending") {
+          failed++;
+          setResults((prev) => ({ ...prev, [t.referral_id]: { state: "failed", error: "Still finishing on server — check Waiting / Gmail Sent before retrying" } }));
+        } else {
+          failed++;
+          const msg = e instanceof Error && e.name === "AbortError" ? "Timed out (65s)" : (e instanceof Error ? e.message : "Network error");
+          setResults((prev) => ({ ...prev, [t.referral_id]: { state: "failed", error: `Connection error (${msg}) — not sent` } }));
+        }
+      } finally {
+        clearTimeout(timer);
       }
       setProgress({ done: idx + 1, total: batch.length, sent, failed });
     }
 
+    inFlightRef.current = false;
     setRunning(false);
     setFinished(true);
     onDone();
@@ -186,20 +223,20 @@ export function SendAllEmailsDialog({
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
           <span data-testid="send-all-count">
-            Selected: <b>{selectedTargets.length}</b> of {targets.length} · Emails today:{" "}
+            Selected: <b>{selectedTargets.length}</b> of {snapshotTargets.length} · Emails today:{" "}
             <b className={cx(overCap && "text-rose-700")}>
               {sentToday}/{cap}
             </b>{" "}
             ({remaining} left)
           </span>
-          {!running && !finished && targets.length > 1 && (
+          {!running && !finished && snapshotTargets.length > 1 && (
             <div className="flex gap-2">
               <button
                 type="button"
                 className="text-indigo-700 hover:underline"
-                onClick={() => setSelectedIds(new Set(targets.slice(0, remaining).map((t) => t.referral_id)))}
+                onClick={() => setSelectedIds(new Set(snapshotTargets.slice(0, remaining).map((t) => t.referral_id)))}
               >
-                Select all{targets.length > remaining ? ` (${remaining})` : ""}
+                Select all{snapshotTargets.length > remaining ? ` (${remaining})` : ""}
               </button>
               <button type="button" className="text-slate-500 hover:underline" onClick={() => setSelectedIds(new Set())}>
                 Clear
@@ -208,13 +245,13 @@ export function SendAllEmailsDialog({
           )}
         </div>
 
-        {(skippedSameJob > 0 || skippedMissingResume > 0 || skippedEmptyMessage > 0 || targets.length > remaining) && (
+        {(skippedSameJob > 0 || skippedMissingResume > 0 || skippedEmptyMessage > 0 || snapshotTargets.length > remaining) && (
           <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600" data-testid="send-all-skipped-note">
             {[
               skippedSameJob > 0 && `${skippedSameJob} skipped (one email per job per contact type)`,
               skippedMissingResume > 0 && `${skippedMissingResume} skipped (no résumé PDF attached)`,
               skippedEmptyMessage > 0 && `${skippedEmptyMessage} skipped (no email draft yet)`,
-              targets.length > remaining && `capped to ${remaining} remaining under the ${cap}/day limit`,
+              snapshotTargets.length > remaining && `capped to ${remaining} remaining under the ${cap}/day limit`,
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -222,7 +259,7 @@ export function SendAllEmailsDialog({
         )}
 
         <ul className="max-h-64 space-y-1.5 overflow-y-auto pr-1" data-testid="send-all-list">
-          {targets.map((t) => {
+          {snapshotTargets.map((t) => {
             const checked = selectedIds.has(t.referral_id);
             const applied = t.job_stage ? isAppliedStage(t.job_stage) : true;
             const risky = !["verified", "published"].includes(String(t.email_status));

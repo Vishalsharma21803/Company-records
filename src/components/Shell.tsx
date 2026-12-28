@@ -30,8 +30,9 @@ export function Shell({ children, onAdd, slackThread, fullHeight = false }: { ch
   const [pendingHref, setPendingHref] = useState<string | null>(null);
   useEffect(() => {
     setReady(true);
-    triggerInitialReloadSync();
-  }, []);
+    // Avoid firing background IMAP + DB-lock sync while on Outreach sending emails.
+    if (path !== "/outreach") triggerInitialReloadSync();
+  }, [path]);
   useEffect(() => {
     setPendingHref(null);
   }, [path]);
@@ -53,7 +54,7 @@ export function Shell({ children, onAdd, slackThread, fullHeight = false }: { ch
     { href: "/settings", label: "Settings", icon: Settings },
   ];
   const current = nav.find((item) => path === item.href);
-  const wordmark = <Link href="/" prefetch={true} onClick={() => { if (path !== "/") setPendingHref("/"); }} className="flex shrink-0 items-center gap-2.5 font-semibold">
+  const wordmark = <Link href="/" prefetch={false} onClick={() => { if (path !== "/") setPendingHref("/"); }} className="flex shrink-0 items-center gap-2.5 font-semibold">
     <span className="workspace-mark grid size-8 place-items-center rounded-lg"><Briefcase className="size-4" /></span>
     <span>Company Records</span>
   </Link>;
@@ -63,7 +64,7 @@ export function Shell({ children, onAdd, slackThread, fullHeight = false }: { ch
         const isCurrent = path === item.href;
         const isPending = pendingHref === item.href && !isCurrent;
         return (
-          <Link key={item.href} href={item.href} prefetch={true}
+          <Link key={item.href} href={item.href} prefetch={false}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
               if (!isCurrent) setPendingHref(item.href);

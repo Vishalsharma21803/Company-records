@@ -17,7 +17,7 @@ export function RouteLoading() {
   const path = usePathname();
   const current = NAV.find((n) => n.href === path);
   const wordmark = (
-    <Link href="/" className="flex shrink-0 items-center gap-2.5 font-semibold">
+    <Link href="/" prefetch={false} className="flex shrink-0 items-center gap-2.5 font-semibold">
       <span className="workspace-mark grid size-8 place-items-center rounded-lg"><Briefcase className="size-4" /></span>
       <span>Company Records</span>
     </Link>
@@ -28,7 +28,7 @@ export function RouteLoading() {
         <div className="px-2 pt-2">{wordmark}</div>
         <nav aria-label="Main navigation" className="flex flex-col gap-1">
           {NAV.map((item) => (
-            <Link key={item.href} href={item.href} aria-current={path === item.href ? "page" : undefined}
+            <Link key={item.href} href={item.href} prefetch={false} aria-current={path === item.href ? "page" : undefined}
               className="workspace-nav flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm">
               {path === item.href ? <Loader2 className="size-4 shrink-0 animate-spin text-indigo-600" /> : <item.icon className="size-4 shrink-0" />}
               <span>{item.label}</span>
@@ -51,7 +51,7 @@ export function RouteLoading() {
           <div className="lg:hidden">
             <nav aria-label="Main navigation" className="grid grid-cols-6 gap-0.5 px-2 pb-1.5">
               {NAV.map((item) => (
-                <Link key={item.href} href={item.href} aria-current={path === item.href ? "page" : undefined}
+                <Link key={item.href} href={item.href} prefetch={false} aria-current={path === item.href ? "page" : undefined}
                   className={cx("workspace-nav flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[10.5px] leading-tight")}>
                   <item.icon className="size-4 shrink-0" /><span>{item.label}</span>
                 </Link>

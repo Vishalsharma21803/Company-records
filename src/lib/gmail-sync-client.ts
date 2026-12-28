@@ -59,7 +59,7 @@ export function triggerGmailSync(opts: { manual?: boolean; force?: boolean; reas
     try {
       let total: SyncResult | null = null;
       for (let batch = 0; batch < MAX_BATCHES; batch++) {
-        const r = await fetch("/api/emails/sync", { method: "POST", keepalive: true });
+        const r = await fetch("/api/emails/sync", { method: "POST" });
         const body = await r.json().catch(() => ({}));
         if (!r.ok) {
           if (total) return { ok: true, manual, result: total };

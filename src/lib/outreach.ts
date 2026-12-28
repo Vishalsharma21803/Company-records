@@ -7,7 +7,7 @@ import { emailToHtml, emailToPlainText } from "./email-links";
 import { logEvent } from "./queries";
 import { followUpDate } from "./followup";
 import { mailAccount, resolveMailAccount, type MailAccount } from "./mail-account";
-import { EMPTY_PROFILE, getProfile, type Profile } from "./settings";
+import { EMPTY_PROFILE, type Profile } from "./settings";
 import { tenant } from "./tenant";
 
 export const DAILY_CAP = Math.max(1, Math.min(100, Number(process.env.OUTREACH_DAILY_CAP) || 40));
@@ -247,13 +247,12 @@ export async function queueRows(): Promise<QueueRow[]> {
 }
 
 export async function getOutreachPageData() {
-  const [rows, settingRows, sentRows] = await Promise.all([
-    queueRows(),
-    sql`select key, value from app_settings where key in ('outreach', 'gmail_account', 'profile') or starts_with(key, ${LINKEDIN_PREFIX})`,
-    sql`select mode, count(*)::int as n from outreach_emails where status in ('sending','sent')
+  // Sequential queries: parallel queries through the Supabase transaction pooler can stall.
+  const rows = await queueRows();
+  const settingRows = await sql`select key, value from app_settings where key in ('outreach', 'gmail_account', 'profile') or starts_with(key, ${LINKEDIN_PREFIX})`;
+  const sentRows = await sql`select mode, count(*)::int as n from outreach_emails where status in ('sending','sent')
         and (created_at at time zone 'Asia/Kolkata')::date = (now() at time zone 'Asia/Kolkata')::date
-        group by mode`,
-  ]);
+        group by mode`;
   const settingsMap = new Map(settingRows.map((row) => [String(row.key), row.value]));
   const on = (settingsMap.get("outreach") as { live?: boolean } | undefined)?.live === true;
   const account = resolveMailAccount(settingsMap.get("gmail_account"));
@@ -298,12 +297,35 @@ async function gmailTransport(m: MailAccount): Promise<Transport> {
   return async (msg) => { const info = await t.sendMail(msg); return { messageId: String(info.messageId) }; };
 }
 
+/** O(1) lookup for delivery reconciliation when a client send request drops or times out. */
+export async function getSendStatus(referralId: string, kind: "first" | "followup") {
+  const [row] = await sql`select status, mode, error, sent_at::text as sent_at from outreach_emails
+    where referral_id = ${referralId} and kind = ${kind}
+    order by created_at desc limit 1`;
+  const mode: SendMode = row?.mode === "live" || row?.mode === "capture" ? row.mode : await currentMode();
+  const count = await sentToday(mode);
+  if (!row) return { status: "none" as const, mode, sent_today: count, error: null };
+  return {
+    status: (row.status as "sent" | "sending" | "failed") ?? "none",
+    mode,
+    sent_today: count,
+    error: (row.error as string | null) ?? null,
+  };
+}
+
 export async function sendOutreachEmail(input: { referral_id: string; kind: "first" | "followup"; subject: string; body: string; confirm: boolean; confirm_risky?: boolean; expected_mode?: SendMode },
   opts: { mode?: SendMode; transport?: Transport } = {}) {
   if (input.confirm !== true) throw new SendError("Confirm before sending.", 400, "confirm_required");
   const subject = input.subject.trim(); const body = input.body.trim();
   if (!subject || !body) throw new SendError("Subject and message can't be empty.", 400, "empty");
-  const mode = opts.mode ?? (await currentMode());
+  // Load outreach switch, mail account, and profile in 1 compact query instead of 6+ redundant round-trips.
+  const cfgRows = await sql`select key, value from app_settings where key in ('outreach', 'gmail_account', 'profile')`;
+  const cfg = new Map(cfgRows.map((row) => [String(row.key), row.value]));
+  const switchOn = (cfg.get("outreach") as { live?: boolean } | undefined)?.live === true;
+  const account = resolveMailAccount(cfg.get("gmail_account"));
+  const env = await mailEnv(account);
+  const resolvedLiveMode = sendMode(switchOn, env);
+  const mode = opts.mode ?? resolvedLiveMode;
   if ((input.expected_mode ?? "capture") !== mode) {
     throw new SendError("Email delivery mode changed. Reload Outreach and confirm again.", 409, "mode_changed");
   }
@@ -326,9 +348,10 @@ export async function sendOutreachEmail(input: { referral_id: string; kind: "fir
     if (!first) throw new SendError("Send the first email before a follow-up.", 409, "no_first_email");
     if (r.followup_at && r.followup_at > istToday()) throw new SendError(`The follow-up is due on ${r.followup_at}.`, 409, "followup_not_due");
   }
-  if ((await sentToday(mode)) >= DAILY_CAP) throw new SendError(`Daily limit reached: ${DAILY_CAP} emails today. Try again tomorrow.`, 429, "daily_cap");
+  const todayBefore = await sentToday(mode);
+  if (todayBefore >= DAILY_CAP) throw new SendError(`Daily limit reached: ${DAILY_CAP} emails today. Try again tomorrow.`, 429, "daily_cap");
 
-  const profile = await getProfile();
+  const profile: Profile = { ...EMPTY_PROFILE, ...((cfg.get("profile") as Partial<Profile> | undefined) ?? {}) };
   const link = profile.resume_link?.trim() || "";
   const rawText = link && !body.includes(link) ? `${body}\n\nResume: ${link}` : body;
   const plainText = emailToPlainText(rawText);
@@ -350,8 +373,7 @@ export async function sendOutreachEmail(input: { referral_id: string; kind: "fir
   if (mode === "live") {
     try {
       // Real Gmail only when the environment itself is live (never because a caller asked for mode 'live').
-      const account = await mailAccount();
-      const send = opts.transport ?? (account && (await currentMode()) === "live" ? await gmailTransport(account) : null);
+      const send = opts.transport ?? (account && resolvedLiveMode === "live" ? await gmailTransport(account) : null);
       if (!send || !account) throw new Error("live sending is not enabled on this server");
       const res = await send({ from: `"${signature(profile).replace(/["\r\n]/g, "")}" <${account.address}>`, to: r.email, subject, text: plainText, html,
         attachments: [{ filename: resume.filename, content: Buffer.from(resume.pdf as Buffer), contentType: "application/pdf" }],
@@ -370,8 +392,19 @@ export async function sendOutreachEmail(input: { referral_id: string; kind: "fir
   } else {
     await sql`update referrals set followup_at = null where id = ${r.id}`;
   }
-  await logEvent(r.job_id, "outreach_email", { name: r.name, kind: input.kind, mode, to: r.email, attachment: resume.filename });
-  return { ok: true, mode, sent_today: await sentToday(mode), cap: DAILY_CAP, attachment: resume.filename };
+  // Never fail the request after SMTP already delivered the email.
+  try {
+    await logEvent(r.job_id, "outreach_email", { name: r.name, kind: input.kind, mode, to: r.email, attachment: resume.filename });
+  } catch (e) {
+    console.warn("[outreach/send] logEvent failed after delivery:", e instanceof Error ? e.message : e);
+  }
+  let todayAfter = todayBefore + 1;
+  try {
+    todayAfter = await sentToday(mode);
+  } catch {
+    /* fallback to todayBefore + 1 */
+  }
+  return { ok: true, mode, sent_today: todayAfter, cap: DAILY_CAP, attachment: resume.filename };
 }
 
 export async function setStatuses(ids: string[], status: "to_contact" | "sent" | "replied" | "referred" | "no_reply") {
