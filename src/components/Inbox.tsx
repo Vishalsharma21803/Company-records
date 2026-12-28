@@ -119,13 +119,16 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
     }, 8000);
     return () => clearInterval(timer);
   }, [hasPending, triageOnline, cloudFallbackReady, refresh]);
-  // Opening an email from a link (?id=) shows the section it lives in.
+  const initialDeepLink = useRef(Boolean(params.get("id")));
+  // Opening an email from a link (?id=) shows the section it lives in — once on initial load, never after status changes.
   useEffect(() => {
-    if (!data || !selected) return;
-    const m=data.messages.find((x)=>x.id===selected);
-    if (m && !inTab(m,tab)) setTab(m.category==="noise" ? "noise" : m.category==="action" && m.done_at ? "done" : m.category as InboxTab);
+    if (!data || !initialDeepLink.current) return;
+    initialDeepLink.current = false;
+    if (!selected) return;
+    const m = data.messages.find((x) => x.id === selected);
+    if (m && !inTab(m, tab)) setTab(m.category === "noise" ? "noise" : m.category === "action" && m.done_at ? "done" : m.category as InboxTab);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[data]);
+  }, [data]);
   function go(t:InboxTab, id:string|null=null) { setTab(t); setSelected(id); router.replace(`/inbox?tab=${t}${id ? `&id=${id}` : ""}`, { scroll:false }); }
   function pick(id:string|null) { setSelected(id); router.replace(`/inbox?tab=${tab}${id ? `&id=${id}` : ""}`, { scroll:false }); }
   async function perform(key:string, fn:()=>Promise<void>) {
@@ -136,8 +139,16 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
   const patch = useCallback(async (id:string, changes:{job_id?:string;needs_review?:boolean;done?:boolean;category?:Category}, done?:string) => {
     const r=await fetch(`/api/emails/${id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(changes)});
     if (!r.ok) throw new Error((await r.json().catch(()=>({}))).error || "Couldn’t update this email.");
-    await refresh(); if (done) setNotice(done);
-  },[refresh]);
+    const d=await refresh();
+    if (done) setNotice(done);
+    if (d && selected===id && (changes.done!==undefined || changes.category!==undefined)) {
+      const updated=d.messages.find((x)=>x.id===id);
+      if (!updated || !inTab(updated,tab)) {
+        setSelected(null);
+        router.replace(`/inbox?tab=${tab}`, { scroll:false });
+      }
+    }
+  },[refresh,router,selected,tab]);
   const check=()=>{
     setError(""); setNotice("");
     triggerGmailSync({ manual: true, force: true, reason: "manual" });

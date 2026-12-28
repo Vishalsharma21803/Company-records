@@ -24,7 +24,7 @@ const HELP: Record<Queue, string> = {
   connected: "Send your saved message on LinkedIn, then record it here.",
   asked: "Your LinkedIn message is recorded. Mark the outcome here when you hear back.",
   followup: "These contacts are due for a follow-up. Open their profile to continue the conversation.",
-  queued: "These are alternatives at companies with another suggested referral contact. You can open their profiles or record a request you already sent.",
+  queued: "These are backup referral contacts at companies where two referrals are already active or suggested. You can open their profiles or record a request you already sent.",
   done: "Review replies, successful referrals, and closed conversations.",
 };
 
@@ -59,8 +59,7 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
       });
       if (!result.ok) throw new Error("Couldn’t update LinkedIn status");
       await reload();
-      setExpanded(null);
-      setTab(step === "replied" || step === "referred" || step === "no_reply" ? "done" : step);
+      setExpanded((cur) => (cur === item.key ? null : cur));
       toast(label);
     } catch { toast("Couldn’t update LinkedIn status", false); }
     finally { setBusy(null); }

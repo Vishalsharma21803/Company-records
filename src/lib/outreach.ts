@@ -5,8 +5,8 @@
 import { sql, currentSchema } from "./db";
 import { logEvent } from "./queries";
 import { followUpDate } from "./followup";
-import { mailAccount, type MailAccount } from "./mail-account";
-import { getProfile } from "./settings";
+import { mailAccount, resolveMailAccount, type MailAccount } from "./mail-account";
+import { EMPTY_PROFILE, getProfile, type Profile } from "./settings";
 import { tenant } from "./tenant";
 
 export const DAILY_CAP = Math.max(1, Math.min(100, Number(process.env.OUTREACH_DAILY_CAP) || 40));
@@ -91,7 +91,9 @@ const personKey = (r: QueueRow) => {
 };
 const STATUS_RANK: Record<string, number> = { referred: 5, replied: 4, sent: 3, no_reply: 2, to_contact: 1 };
 
-/** Group contacts per person per company, work out what's next, and allow one referral per company at a time. Pure: unit-testable. */
+export const MAX_ACTIVE_REFERRALS_PER_COMPANY = 2;
+
+/** Group contacts per person per company, work out what's next, and allow up to two active referrals per company at a time. Pure: unit-testable. */
 export function buildQueue(rows: QueueRow[], today = istToday(), inProgress = new Set<string>()): QueueItem[] {
   const groups = new Map<string, QueueRow[]>();
   for (const r of rows) {
@@ -111,20 +113,25 @@ export function buildQueue(rows: QueueRow[], today = istToday(), inProgress = ne
     items.push({ key, state, outcome, kind: primary.kind, ids: rs.map((r) => r.id), primary, priority: contactPriority(rs),
       jobs: rs.map((r) => ({ id: r.job_id, title: r.job_title, stage: r.stage, applied_at: r.applied_at, url: r.job_url })) });
   }
-  // One referral per company at a time: wait while one is out (sent, follow-up date not reached); otherwise release the best next one.
+  // Up to 2 active referrals per company at a time: hold extras in Backup referrals only once 2 active/waiting referrals are already out for that company.
   const byCompany = new Map<string, QueueItem[]>();
   for (const it of items) if (it.kind === "referral") byCompany.set(it.primary.company_id, [...(byCompany.get(it.primary.company_id) ?? []), it]);
   for (const list of byCompany.values()) {
-    const out = list.find((i) => i.state === "waiting");
+    const waiting = list.filter((i) => i.state === "waiting")
+      .sort((a, b) => String(a.primary.followup_at ?? "").localeCompare(String(b.primary.followup_at ?? "")));
     const pending = list.filter((i) => i.state === "to_send")
       .sort((a, b) => Number(inProgress.has(personKey(b.primary))) - Number(inProgress.has(personKey(a.primary))) || Number(!!b.primary.is_alumni) - Number(!!a.primary.is_alumni) || a.primary.created_at.localeCompare(b.primary.created_at));
+    const openSlots = Math.max(0, MAX_ACTIVE_REFERRALS_PER_COMPANY - waiting.length);
     pending.forEach((p, idx) => {
-      if (out) { p.state = "queued"; p.heldBy = out.primary.name; p.heldUntil = out.primary.followup_at; }
-      else if (idx > 0) { p.state = "queued"; p.heldBy = pending[0].primary.name; p.heldUntil = null; }
+      if (idx >= openSlots) {
+        p.state = "queued";
+        p.heldBy = waiting[0]?.primary.name ?? pending[0]?.primary.name;
+        p.heldUntil = waiting[0]?.primary.followup_at ?? null;
+      }
     });
   }
   const order: Record<QueueState, number> = { followup: 0, to_send: 1, waiting: 2, queued: 3, done: 4 };
-  return items.sort((a, b) => order[a.state] - order[b.state] || (a.priority === "high" ? 0 : 1) - (b.priority === "high" ? 0 : 1) || (a.kind === "referral" ? 1 : 0) - (b.kind === "referral" ? 1 : 0)
+  return items.sort((a, b) => order[a.state] - order[b.state] || (a.kind === "referral" ? 0 : 1) - (b.kind === "referral" ? 0 : 1) || (a.priority === "high" ? 0 : 1) - (b.priority === "high" ? 0 : 1)
     || String(b.primary.applied_at ?? "").localeCompare(String(a.primary.applied_at ?? "")) || a.primary.company.localeCompare(b.primary.company));
 }
 
@@ -177,6 +184,28 @@ export async function setLinkedInProgress(id: string, step: LinkedInStep) {
   return true;
 }
 
+/** Resolve the same PDF filename without detoasting the binary PDF column (used for Outreach list rendering). */
+function outreachResumeMeta(jobId: string | ReturnType<typeof sql>) {
+  return sql`
+    select id, filename
+    from (
+      (select id, filename, 0 as priority
+       from resumes
+       where job_id = ${jobId} and is_current and substring(pdf for 5) = convert_to('%PDF-', 'UTF8')
+       order by (label ilike 'Tailored%') desc, created_at desc, id
+       limit 1)
+      union all
+      (select id, filename, 1 as priority
+       from resumes
+       where job_id is null and label = 'Original outreach resume' and is_current
+         and substring(pdf for 5) = convert_to('%PDF-', 'UTF8')
+       order by created_at desc, id
+       limit 1)
+    ) as available
+    order by priority
+    limit 1`;
+}
+
 /** Resolve the same PDF for the confirmation preview and the send endpoint. */
 function outreachResume(jobId: string | ReturnType<typeof sql>) {
   return sql`
@@ -188,7 +217,7 @@ function outreachResume(jobId: string | ReturnType<typeof sql>) {
        order by (label ilike 'Tailored%') desc, created_at desc, id
        limit 1)
       union all
-      (select id, filename, pdf, 1
+      (select id, filename, pdf, 1 as priority
        from resumes
        where job_id is null and label = 'Original outreach resume' and is_current
          and substring(pdf for 5) = convert_to('%PDF-', 'UTF8')
@@ -209,25 +238,43 @@ export async function queueRows(): Promise<QueueRow[]> {
       (select e.sent_at::text from outreach_emails e where e.referral_id = r.id and e.kind = 'followup' and e.status = 'sent' limit 1) as followup_email_at,
       (select r2.name from outreach_emails e join referrals r2 on r2.id = e.referral_id where e.job_id = j.id and e.kind = 'first' and e.status in ('sending','sent') and (r2.kind = 'referral') = (r.kind = 'referral') limit 1) as job_emailed_by
     from referrals r join jobs j on j.id = r.job_id join companies c on c.id = j.company_id
-    left join lateral (${outreachResume(sql`j.id`)}) attachment on true
-    where not j.archived and j.stage in ('ready','tailoring','applied','screening','interview','blocked')
+    left join lateral (${outreachResumeMeta(sql`j.id`)}) attachment on true
+    where not j.archived and j.stage in ('ready','tailoring','applied','screening','interview')
     order by r.created_at`;
   return rows.map((r) => { const o = { ...r } as Record<string, unknown>; for (const k of Object.keys(o)) if (o[k] instanceof Date) o[k] = (o[k] as Date).toISOString(); return o as unknown as QueueRow; });
 }
 
-export async function getQueue() {
-  const on = await liveSwitch();
-  const env = await mailEnv();
+export async function getOutreachPageData() {
+  const [rows, settingRows, sentRows] = await Promise.all([
+    queueRows(),
+    sql`select key, value from app_settings where key in ('outreach', 'gmail_account', 'profile') or starts_with(key, ${LINKEDIN_PREFIX})`,
+    sql`select mode, count(*)::int as n from outreach_emails where status in ('sending','sent')
+        and (created_at at time zone 'Asia/Kolkata')::date = (now() at time zone 'Asia/Kolkata')::date
+        group by mode`,
+  ]);
+  const settingsMap = new Map(settingRows.map((row) => [String(row.key), row.value]));
+  const on = (settingsMap.get("outreach") as { live?: boolean } | undefined)?.live === true;
+  const account = resolveMailAccount(settingsMap.get("gmail_account"));
+  const env = await mailEnv(account);
   const mode = sendMode(on, env);
-  const rows = await queueRows();
-  const linkedinRows = await sql`select key, value from app_settings where starts_with(key, ${LINKEDIN_PREFIX})`;
-  const progress = new Map(linkedinRows.map((row) => [String(row.key).slice(LINKEDIN_PREFIX.length), row.value as LinkedInProgress]));
+  const progress = new Map<string, LinkedInProgress>();
+  for (const [k, v] of settingsMap) {
+    if (k.startsWith(LINKEDIN_PREFIX)) progress.set(k.slice(LINKEDIN_PREFIX.length), v as LinkedInProgress);
+  }
   const linkedin = buildLinkedInQueue(rows, progress);
-  // Email first (15 Dec): hiring contacts with any address, plus referral contacts with a confirmed address.
   const items = buildQueue(rows.filter((row) => (row.kind !== "referral" && !!row.email) || emailableReferral(row)));
   const count = (s: QueueState) => items.filter((i) => i.state === s).length;
-  return { items, linkedin, mode, live_switch: on, live_blocker: liveBlocker(env), cap: DAILY_CAP, sent_today: await sentToday(mode), today: istToday(),
-    counts: { to_send: count("to_send"), followup: count("followup"), waiting: count("waiting"), queued: count("queued"), done: count("done") } };
+  const sentTodayCount = Number(sentRows.find((r) => r.mode === mode)?.n ?? 0);
+  const profile: Profile = { ...EMPTY_PROFILE, ...((settingsMap.get("profile") as Partial<Profile> | undefined) ?? {}) };
+  const queue = {
+    items, linkedin, mode, live_switch: on, live_blocker: liveBlocker(env), cap: DAILY_CAP, sent_today: sentTodayCount, today: istToday(),
+    counts: { to_send: count("to_send"), followup: count("followup"), waiting: count("waiting"), queued: count("queued"), done: count("done") },
+  };
+  return { queue, profile };
+}
+
+export async function getQueue() {
+  return (await getOutreachPageData()).queue;
 }
 
 // ---------------- sending ----------------

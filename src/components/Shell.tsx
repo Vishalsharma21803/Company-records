@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { BarChart3, Briefcase, CircleHelp, Download, Inbox, MessageCircle, KanbanSquare, LayoutDashboard, LogOut, Plus, Settings, Send } from "lucide-react";
+import { BarChart3, Briefcase, CircleHelp, Download, Inbox, Loader2, MessageCircle, KanbanSquare, LayoutDashboard, LogOut, Plus, Settings, Send } from "lucide-react";
 import { STAGES } from "@/lib/stages";
 import { triggerGmailSync, triggerInitialReloadSync } from "@/lib/gmail-sync-client";
 import { Modal } from "./Modal";
@@ -27,10 +27,19 @@ export function Shell({ children, onAdd, slackThread, fullHeight = false }: { ch
   };
   const path = usePathname();
   const [ready, setReady] = useState(false);
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
   useEffect(() => {
     setReady(true);
     triggerInitialReloadSync();
   }, []);
+  useEffect(() => {
+    setPendingHref(null);
+  }, [path]);
+  useEffect(() => {
+    if (!pendingHref) return;
+    const t = setTimeout(() => setPendingHref(null), 12_000);
+    return () => clearTimeout(t);
+  }, [pendingHref]);
   async function logout() {
     await fetch("/api/logout", { method: "POST" });
     window.location.href = "/login";
@@ -44,18 +53,32 @@ export function Shell({ children, onAdd, slackThread, fullHeight = false }: { ch
     { href: "/settings", label: "Settings", icon: Settings },
   ];
   const current = nav.find((item) => path === item.href);
-  const wordmark = <Link href="/" className="flex shrink-0 items-center gap-2.5 font-semibold">
+  const wordmark = <Link href="/" prefetch={true} onClick={() => { if (path !== "/") setPendingHref("/"); }} className="flex shrink-0 items-center gap-2.5 font-semibold">
     <span className="workspace-mark grid size-8 place-items-center rounded-lg"><Briefcase className="size-4" /></span>
     <span>Company Records</span>
   </Link>;
   function navigation(vertical: boolean) {
     return <nav aria-label="Main navigation" className={vertical ? "flex flex-col gap-1" : "grid grid-cols-6 gap-0.5 px-2 pb-1.5"}>
-      {nav.map((item) => <Link key={item.href} href={item.href}
-        onClick={item.href === "/inbox" ? () => { triggerGmailSync({ reason: "inbox", force: true }); } : undefined}
-        aria-current={path === item.href ? "page" : undefined}
-        className={cx("workspace-nav flex items-center rounded-lg", vertical ? "gap-2.5 px-3 py-2 text-sm" : "min-w-0 flex-col justify-center gap-0.5 px-0.5 py-1 text-[10.5px] leading-tight")}>
-        <item.icon className="size-4 shrink-0" /><span>{item.label}</span>
-      </Link>)}
+      {nav.map((item) => {
+        const isCurrent = path === item.href;
+        const isPending = pendingHref === item.href && !isCurrent;
+        return (
+          <Link key={item.href} href={item.href} prefetch={true}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              if (!isCurrent) setPendingHref(item.href);
+              if (item.href === "/inbox") triggerGmailSync({ reason: "inbox", force: true });
+            }}
+            aria-current={isCurrent ? "page" : undefined}
+            data-pending={isPending ? "true" : undefined}
+            className={cx("workspace-nav flex cursor-pointer items-center rounded-lg transition-colors",
+              vertical ? "gap-2.5 px-3 py-2 text-sm" : "min-w-0 flex-col justify-center gap-0.5 px-0.5 py-1.5 text-[10.5px] leading-tight",
+              isPending && "bg-[var(--workspace-active)] text-[var(--workspace-ink)] font-semibold")}>
+            {isPending ? <Loader2 className="size-4 shrink-0 animate-spin text-indigo-600" /> : <item.icon className="size-4 shrink-0" />}
+            <span>{item.label}</span>
+          </Link>
+        );
+      })}
     </nav>;
   }
   return (
@@ -66,7 +89,12 @@ export function Shell({ children, onAdd, slackThread, fullHeight = false }: { ch
       </aside>
       <div className={cx("flex min-w-0 flex-col", fullHeight && "h-full min-h-0 overflow-hidden")}>
       <header className="workspace-header sticky top-0 z-30 shrink-0 border-b">
-        <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-1.5 px-3 sm:gap-3 sm:px-6">
+        {pendingHref && (
+          <div data-testid="nav-progress" role="progressbar" aria-label="Loading page" className="pointer-events-none absolute inset-x-0 top-0 h-0.5 overflow-hidden bg-indigo-100">
+            <div className="animate-nav-progress h-full w-1/2 rounded-full bg-indigo-600" />
+          </div>
+        )}
+        <div className="flex h-14 w-full items-center gap-1.5 px-3 sm:gap-3 sm:px-6">
           <div className="lg:hidden">{wordmark}</div>
           <span className="hidden text-sm font-semibold lg:inline">{current?.label}</span>
           <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-2">
@@ -86,7 +114,7 @@ export function Shell({ children, onAdd, slackThread, fullHeight = false }: { ch
       {guide && <Modal title="Stage guide" onClose={() => setGuide(false)}><dl className="space-y-2">
         {STAGES.map((s) => <div key={s.key} className="grid gap-1 rounded-lg bg-slate-50 px-3 py-2 sm:grid-cols-[9rem_1fr]"><dt className="font-semibold text-sm">{s.label}</dt><dd className="text-sm text-slate-600">{descriptions[s.key]}</dd></div>)}
       </dl></Modal>}
-      <main className={fullHeight ? "mx-auto flex w-full max-w-[1440px] flex-1 min-h-0 flex-col overflow-hidden px-3 sm:px-6 pt-3 pb-2" : "mx-auto w-full min-w-0 max-w-[1440px] px-4 sm:px-6 py-4 sm:py-6"}>{children}</main>
+      <main data-testid="workspace-main" className={fullHeight ? "flex w-full flex-1 min-h-0 flex-col overflow-hidden px-3 sm:px-6 pt-3 pb-2" : "w-full min-w-0 px-4 sm:px-6 py-4 sm:py-6"}>{children}</main>
       </div>
     </div>
   );

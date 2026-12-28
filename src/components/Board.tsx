@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { CalendarDays, MapPin, Search, ShieldAlert, Star, X } from "lucide-react";
 import { STAGES, verifyReasons, type StageKey } from "@/lib/stages";
 import { AddJobModal } from "./AddJobModal";
@@ -7,6 +8,7 @@ import { Drawer } from "./Drawer";
 import { Shell } from "./Shell";
 import { StatStrip } from "./StatStrip";
 import { byFit, byReadyFit } from "@/lib/fit";
+import { isOriginalResume, isTailoredResume } from "@/lib/resume-kind";
 import { Button, cx, dateKeyIST, inputCls, MatchPill, PlatformBadge, relDay, scrapedDayOptions } from "./ui";
 import { useJobs, type JobRow } from "./useJobs";
 import { EvidenceChips } from "./Evidence";
@@ -53,12 +55,8 @@ function stagePageOffsets(board: HTMLDivElement): number[] {
     (_, i) => Math.min(max, i * stride * columnsPerPage));
 }
 
-function isTailoredResume(j: JobRow): boolean {
-  const r = j.resumes[0];
-  return Boolean(r && (/tailor/i.test(r.label) || (r.filename && r.filename !== "vishal_sharma_resume.pdf" && !/^(base|original)/i.test(r.label))));
-}
-
 export function Board({ initial, slackThread, unmatched = 0 }: { initial: JobRow[]; slackThread?: string; unmatched?: number }) {
+  const router = useRouter();
   const { jobs, reload, patchJob, patchReferral } = useJobs(initial);
   const [openId, setOpenId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -80,7 +78,7 @@ export function Board({ initial, slackThread, unmatched = 0 }: { initial: JobRow
       if (j.archived) return false;
       if (platform && j.platform !== platform) return false;
       if (cvFilter === "tailored" && !isTailoredResume(j)) return false;
-      if (cvFilter === "original" && (!j.resumes[0] || isTailoredResume(j))) return false;
+      if (cvFilter === "original" && !isOriginalResume(j)) return false;
       if (s && !`${j.company} ${j.title} ${j.location ?? ""} ${j.platform}`.toLowerCase().includes(s)) return false;
       return true;
     });
@@ -134,7 +132,7 @@ export function Board({ initial, slackThread, unmatched = 0 }: { initial: JobRow
   return (
     <Shell fullHeight onAdd={() => setAdding(true)} slackThread={slackThread}>
       <div className="shrink-0">
-      <StatStrip jobs={jobs} unmatched={unmatched} onSelect={(k) => { window.location.href = k === "mail" ? "/inbox?tab=action" : `/?view=${k}`; }} />
+      <StatStrip jobs={jobs} unmatched={unmatched} onSelect={(k) => { router.push(k === "mail" ? "/inbox?tab=action" : `/?view=${k}`); }} />
       <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-2">
           <h1 className="text-lg font-semibold tracking-tight">Board</h1>

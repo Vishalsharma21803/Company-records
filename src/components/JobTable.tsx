@@ -1,6 +1,7 @@
 "use client";
 import { ArrowUpRight, FileDown, Info, Mail, MapPin, ShieldAlert, Star } from "lucide-react";
 import { STAGES, verifyReasons } from "@/lib/stages";
+import { isTailoredResume } from "@/lib/resume-kind";
 import type { JobRow } from "./useJobs";
 import { ReferralButton } from "./ReferralPopover";
 import { EvidenceChips } from "./Evidence";
@@ -20,11 +21,13 @@ function ResumeButton({ job }: { job: JobRow }) {
       <FileDown className="size-3.5" />Resume
     </Button>
   );
+  const tailored = isTailoredResume(job);
   return (
     <div className="relative inline-flex gap-1">
-    <a href={`/api/resumes/${r.id}?download`} onClick={(e) => e.stopPropagation()} data-testid="resume-link" title={r.change_note || r.label}
-      className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50 shadow-sm">
-      <FileDown className="size-3.5" />Resume
+    <a href={`/api/resumes/${r.id}?download`} onClick={(e) => e.stopPropagation()} data-testid="resume-link" data-resume-kind={tailored ? "tailored" : "original"} title={r.change_note || r.label}
+      className={cx("inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium shadow-sm ring-1",
+        tailored ? "bg-indigo-50 text-indigo-800 ring-indigo-200 hover:bg-indigo-100" : "bg-white text-slate-700 ring-slate-200 hover:bg-slate-50")}>
+      <FileDown className="size-3.5" />{tailored ? "Tailored" : "Original"}
     </a>
     {r.change_note && <details onClick={(e) => e.stopPropagation()} className="relative">
       <summary aria-label="What changed in the resume" title="What changed in the resume" className="grid size-6 cursor-pointer list-none place-items-center rounded text-slate-500 hover:bg-indigo-50"><Info className="size-3.5" /></summary>

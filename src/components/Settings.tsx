@@ -1,6 +1,8 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { CheckCircle2, KeyRound, Loader2, Sparkles, UserRound, Wand2 } from "lucide-react";
+import { AddJobModal } from "./AddJobModal";
 import { Shell } from "./Shell";
 import { ProfileDetails } from "./ProfileDetails";
 import { EMPTY_PROFILE_PLACEHOLDER, type ProfileShape } from "./ProfileDetails";
@@ -77,6 +79,8 @@ const REASON_LABEL: Record<string, string> = { off: "Off (fastest)", low: "Low",
 
 export function SettingsPage({ slackThread, owner, username }: { slackThread?: string; owner: boolean; username: string }) {
   const toast = useToast();
+  const router = useRouter();
+  const [adding, setAdding] = useState(false);
   const [d, setD] = useState<Data | null>(null);
   const [profileRevision, setProfileRevision] = useState(0);
   const [profile, setProfile] = useState<Profile>(EMPTY_PROFILE_PLACEHOLDER);
@@ -129,12 +133,12 @@ export function SettingsPage({ slackThread, owner, username }: { slackThread?: s
     const r = await fetch(`/api/settings/token?id=${encodeURIComponent(id)}`, { method: "DELETE" });
     if (r.ok) { toast("Token revoked"); await load(); } else toast("Couldn’t revoke the token", false);
   }
-  if (!d) return <Shell onAdd={() => { window.location.href = "/"; }} slackThread={slackThread}><p role={loadErr ? "alert" : undefined} className={cx("text-sm", loadErr ? "text-rose-700" : "text-slate-500")}>{loadErr || "Loading settings…"}</p></Shell>;
+  if (!d) return <Shell onAdd={() => setAdding(true)} slackThread={slackThread}><p role={loadErr ? "alert" : undefined} className={cx("text-sm", loadErr ? "text-rose-700" : "text-slate-500")}>{loadErr || "Loading settings…"}</p>{adding && <AddJobModal onClose={() => setAdding(false)} onAdded={() => { setAdding(false); router.push("/?view=saved"); }} />}</Shell>;
   const key = d.keys[ai.provider];
   const onDot = isDot(ai.provider);
   const dirty = JSON.stringify(profile) !== JSON.stringify(d.profile);
-  return <Shell onAdd={() => { window.location.href = "/"; }} slackThread={slackThread}>
-    <div className="mx-auto max-w-4xl space-y-6 pb-24">
+  return <Shell onAdd={() => setAdding(true)} slackThread={slackThread}>
+    <div className="w-full space-y-6 pb-24">
       <div><h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
         <p className="text-sm text-slate-500">{owner ? "What the Apply Assistant knows about you, which AI writes your answers, and how dot scrapes jobs." : "Your AI, what it searches for, and the details used in applications."}</p></div>
 
@@ -224,10 +228,11 @@ export function SettingsPage({ slackThread, owner, username }: { slackThread?: s
       </section>
       {owner ? <><ConnectAI /><RulesSettings /><PeopleSettings /></> : <PasswordSettings username={username} />}
     </div>
-    {dirty && <div className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 p-3 backdrop-blur">
-      <div className="mx-auto flex max-w-4xl items-center justify-end gap-2"><span className="text-sm text-slate-500">Unsaved changes</span>
+    {dirty && <div className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:px-6 lg:left-[12.75rem]">
+      <div className="flex w-full items-center justify-end gap-2"><span className="text-sm text-slate-500">Unsaved changes</span>
         <Button onClick={() => { setProfile(d.profile); setProfileRevision((v) => v + 1); }}>Discard</Button>
         <Button variant="primary" data-testid="profile-save" disabled={busy !== ""} onClick={() => save({ profile }, "Details saved")}><CheckCircle2 className="size-4" />Save details</Button></div>
     </div>}
+    {adding && <AddJobModal onClose={() => setAdding(false)} onAdded={() => { setAdding(false); router.push("/?view=saved"); }} />}
   </Shell>;
 }
