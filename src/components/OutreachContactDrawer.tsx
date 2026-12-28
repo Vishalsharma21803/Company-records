@@ -112,11 +112,13 @@ function emailStatusToast(status: string, name: string): string {
 export function LinkedInContactDrawer({
   item,
   busy,
+  saveError,
   onClose,
   onMark,
 }: {
   item: LinkedInItem;
   busy: boolean;
+  saveError?: string;
   onClose: () => void;
   onMark: (item: LinkedInItem, step: LinkedInStep, label: string) => Promise<void>;
 }) {
@@ -220,6 +222,8 @@ export function LinkedInContactDrawer({
             </label>
             {busy && <Loader2 className="size-4 animate-spin text-indigo-600" aria-label="Updating status" />}
           </div>
+
+          {saveError && <p role="alert" className="mt-2 text-sm text-rose-700">{saveError}</p>}
 
           {/* Contextual one-click quick status buttons */}
           <div className="mt-2.5 flex flex-wrap gap-1.5" data-testid="linkedin-drawer-quick-actions">

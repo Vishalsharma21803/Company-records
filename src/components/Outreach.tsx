@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { AlertCircle, Check, CheckCircle2, ChevronDown, ExternalLink, Mail, Search, Send, UserRound, UsersRound } from "lucide-react";
 import type { LinkedInItem, LinkedInProgress, QueueItem, QueueState } from "@/lib/outreach";
 import { isAppliedStage } from "@/lib/stages";
@@ -42,12 +42,19 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
   const [sending, setSending] = useState<SendTarget | null>(null);
   const [sendingAll, setSendingAll] = useState(false);
   const [adding, setAdding] = useState(false);
+  const refreshRef = useRef<AbortController | null>(null);
   async function reload() {
+    refreshRef.current?.abort();
+    const refresh = new AbortController();
+    refreshRef.current = refresh;
     try {
-      const r = await fetch("/api/outreach", { cache: "no-store" });
-      if (r.ok) setQ(await r.json());
+      const signal = AbortSignal.any([refresh.signal, AbortSignal.timeout(12_000)]);
+      const response = await fetch("/api/outreach", { cache: "no-store", signal });
+      if (!response.ok) return;
+      const snapshot: Queue = await response.json();
+      if (!signal.aborted) setQ(snapshot);
     } catch {
-      /* keep current queue state if background refresh drops */
+      // The last confirmed status stays visible if a refresh fails or is superseded.
     }
   }
   function applyLinkedInStatus(contact: LinkedInItem, progress: LinkedInProgress) {
