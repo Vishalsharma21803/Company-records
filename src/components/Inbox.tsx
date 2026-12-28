@@ -199,7 +199,7 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
       {notice && <p role="status" className="mt-2 text-sm text-emerald-700">{notice}</p>}
       {error && <p role="alert" className="mt-2 text-sm text-rose-700">{error}</p>}
 
-      <div className="mt-4 grid grid-cols-1 gap-3 xl:grid-cols-[10rem_minmax(15rem,21rem)_minmax(0,1fr)]">
+      <div className="mt-4 grid grid-cols-1 gap-3 xl:grid-cols-[10rem_minmax(14rem,18rem)_minmax(0,1fr)]">
         {/* Sections */}
         <nav aria-label="Email sections" className={cx("min-w-0 flex gap-1 overflow-x-auto xl:flex-col xl:overflow-visible", selected && "hidden xl:flex")} role="tablist">
           {TABS.map((t)=><button key={t.key} role="tab" aria-selected={t.key===tab} data-testid={`inbox-tab-${t.key}`} onClick={()=>go(t.key)} title={t.hint}
@@ -365,7 +365,16 @@ function EmailFrame({ html }:{ html:string }) {
 <meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'">
 <style>html,body{margin:0;padding:0;background:#fff}body{font:14px/1.5 Arial,Helvetica,sans-serif;color:#202124;padding:4px;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%!important}pre{white-space:pre-wrap}</style></head><body>${html}</body></html>`;
   const measure=useCallback(()=>{ const b=ref.current?.contentDocument?.documentElement; if (b) setHeight(Math.min(Math.max(b.scrollHeight+8,120),20000)); },[]);
-  useEffect(()=>{ const ids=[300,1000,2500].map((ms)=>setTimeout(measure,ms)); return ()=>ids.forEach(clearTimeout); },[measure,html]);
+  useEffect(()=>{
+    const ids=[300,1000,2500].map((ms)=>setTimeout(measure,ms));
+    const el=ref.current;
+    let ro: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => measure());
+      ro.observe(el);
+    }
+    return ()=>{ ids.forEach(clearTimeout); ro?.disconnect(); };
+  },[measure,html]);
   return <div className="overflow-hidden rounded-lg bg-white ring-1 ring-slate-100 dark:ring-slate-700">
     <iframe ref={ref} title="Email content" srcDoc={doc} onLoad={measure} data-testid="reader-frame"
       sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" className="block w-full border-0" style={{ height }} />

@@ -109,7 +109,7 @@ export function JobTable({ jobs, onOpen, onPatch, onPatchReferral }: Props) {
   return (
     <>
       {/* desktop */}
-      <div className="hidden md:block rounded-2xl bg-white ring-1 ring-slate-200 shadow-sm overflow-visible">
+      <div className="hidden md:block rounded-2xl bg-white ring-1 ring-slate-200 shadow-sm overflow-x-auto scrollbar-thin">
         <table className="w-full text-sm" data-testid="jobs-table">
           <thead>
             <tr className="text-left text-xs font-medium uppercase tracking-wide text-slate-500 border-b border-slate-200">

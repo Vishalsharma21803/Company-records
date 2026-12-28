@@ -77,7 +77,7 @@ test("F3 Full-width center content layout fills wide desktop screens without nar
     await expect(main).toBeVisible();
     const box = await main.boundingBox();
     expect(box, `${route} main should be visible`).not.toBeNull();
-    // Sidebar is 12.75rem (~204px); main pane at 1920px should span ~1716px (well above old 1440px cap).
+    // Sidebar is 236px by default; main pane at 1920px should span ~1684px (well above old 1440px cap).
     expect(box!.width, `${route} main width should fill available viewport`).toBeGreaterThan(1650);
   }
 });

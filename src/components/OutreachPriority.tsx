@@ -9,7 +9,7 @@ export function PriorityBadge({ priority }: { priority: "high" | "normal" }) {
     : <span data-testid="priority-badge" data-priority="normal" className="rounded-full bg-slate-50 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-500 ring-1 ring-slate-200">Normal</span>;
 }
 export function PrioritySelect({ value, onChange }: { value: PriorityFilter; onChange: (v: PriorityFilter) => void }) {
-  return <select aria-label="Priority" data-testid="priority-filter" className={cx(inputCls, "w-auto")} value={value} onChange={(e) => onChange(e.target.value as PriorityFilter)}>
+  return <select aria-label="Priority" data-testid="priority-filter" className={cx(inputCls, "w-auto!")} value={value} onChange={(e) => onChange(e.target.value as PriorityFilter)}>
     {(Object.keys(PRIORITY_LABEL) as PriorityFilter[]).map((k) => <option key={k} value={k}>{PRIORITY_LABEL[k]}</option>)}
   </select>;
 }

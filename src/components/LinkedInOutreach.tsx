@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
-import { AlertCircle, ArrowUpRight, CheckCircle2, ChevronDown, ExternalLink, Search } from "lucide-react";
+import { useMemo, useState } from "react";
+import { AlertCircle, ArrowUpRight, CheckCircle2, ChevronRight, ExternalLink, Search } from "lucide-react";
 import type { LinkedInItem, LinkedInStep } from "@/lib/outreach";
 import { isAppliedStage } from "@/lib/stages";
 import { useAlumniLabel } from "./Me";
 import { Button, copyText, cx, fmtDate, inputCls, useToast } from "./ui-extra";
+import { LinkedInContactDrawer } from "./OutreachContactDrawer";
 import { PriorityBadge, PrioritySelect, type PriorityFilter } from "./OutreachPriority";
 
 const STAGE: Record<string, string> = { ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening", interview: "Interview", offer: "Offer", blocked: "Couldn't apply", rejected: "Rejected", ghosted: "Ghosted" };
@@ -42,14 +43,23 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
   const [contactType, setContactType] = useState<ContactType>("all");
   const [prio, setPrio] = useState<PriorityFilter>("all");
   const [search, setSearch] = useState("");
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const matchesType = (item: LinkedInItem) => (contactType === "all" || (item.kind === "referral" ? contactType === "referral" : contactType === "hiring"))
-    && (prio === "all" || item.priority === prio);
-  const groups = Object.groupBy(items.filter(matchesType), queue);
+  const groups = useMemo(() => {
+    const grouped: Partial<Record<Queue, LinkedInItem[]>> = {};
+    for (const item of items) {
+      const okType = contactType === "all" || (item.kind === "referral" ? contactType === "referral" : contactType === "hiring");
+      const okPrio = prio === "all" || item.priority === prio;
+      if (!okType || !okPrio) continue;
+      const qKey = queue(item);
+      (grouped[qKey] ??= []).push(item);
+    }
+    return grouped;
+  }, [items, contactType, prio]);
   const term = search.trim().toLowerCase();
   const visible = (groups[tab] ?? []).filter(({ primary, jobs }) =>
     [primary.name, primary.company, ...jobs.map((job) => job.title)].some((text) => text.toLowerCase().includes(term)));
+  const selectedItem = selectedKey ? items.find((it) => it.key === selectedKey) ?? null : null;
 
   async function mark(item: LinkedInItem, step: LinkedInStep, label: string) {
     setBusy(item.key);
@@ -59,7 +69,6 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
       });
       if (!result.ok) throw new Error("Couldn’t update LinkedIn status");
       await reload();
-      setExpanded((cur) => (cur === item.key ? null : cur));
       toast(label);
     } catch { toast("Couldn’t update LinkedIn status", false); }
     finally { setBusy(null); }
@@ -73,22 +82,22 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
   return (
     <section aria-label="LinkedIn outreach" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-slate-600">Send invitations and messages on LinkedIn, then record what happened here.</p>
+        <p className="text-sm text-slate-600">Click any person to open their profile &amp; status panel, or use quick actions on the card.</p>
         <a className="text-sm font-medium text-indigo-700 hover:underline" href="https://www.linkedin.com/mynetwork/invitation-manager/sent/" target="_blank" rel="noreferrer">LinkedIn sent invitations</a>
       </div>
       <div role="group" aria-label="LinkedIn contact type" className="flex flex-wrap gap-1">
         {(Object.keys(CONTACT_TYPES) as ContactType[]).map((type) => (
           <Button key={type} size="sm" aria-pressed={contactType === type} variant={contactType === type ? "primary" : "secondary"}
-            onClick={() => { setContactType(type); setTab("new"); setExpanded(null); }}>
+            onClick={() => { setContactType(type); setTab("new"); setSelectedKey(null); }}>
             {CONTACT_TYPES[type]}
           </Button>
         ))}
-        <PrioritySelect value={prio} onChange={(v) => { setPrio(v); setExpanded(null); }} />
+        <PrioritySelect value={prio} onChange={(v) => { setPrio(v); setSelectedKey(null); }} />
       </div>
       <div role="tablist" aria-label="LinkedIn queue" className="flex flex-wrap gap-1">
         {(Object.keys(QUEUES) as Queue[]).filter((key) => key !== "connected" || tab === "connected" || (groups.connected?.length ?? 0) > 0).map((key) => (
           <button key={key} role="tab" aria-selected={tab === key}
-            onClick={() => { setTab(key); setExpanded(null); }}
+            onClick={() => { setTab(key); setSelectedKey(null); }}
             className={cx("rounded-lg px-3 py-1.5 text-sm font-medium", tab === key ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100")}>
             {QUEUES[key]} <span className="tabular-nums opacity-80">{groups[key]?.length ?? 0}</span>
           </button>
@@ -106,16 +115,23 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
           const note = p.connect_note?.trim();
           const message = p.linkedin_message || (!p.email ? p.message : null);
           const isReferral = item.kind === "referral";
-          const detailsOpen = expanded === item.key;
+          const isSelected = selectedKey === item.key;
           const canLogInvite = tab === "new" || tab === "queued";
           const markAsked = () => mark(item, "asked", isReferral ? "Referral ask recorded" : "LinkedIn message recorded");
           const nextStep = progress.step === "referred" ? "Referred" : progress.step === "replied" ? "Replied" : progress.step === "no_reply" ? "No reply" : null;
           return (
             <li key={item.key} data-testid="linkedin-contact" data-step={progress.step}
-              className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+              onClick={() => { if (!window.getSelection()?.toString()) setSelectedKey(item.key); }}
+              className={cx(
+                "cursor-pointer rounded-xl border bg-white p-3 transition hover:border-slate-300 hover:shadow-sm sm:p-4",
+                isSelected ? "border-indigo-400 ring-1 ring-indigo-300" : "border-slate-200"
+              )}>
               <div className="flex flex-wrap justify-between gap-3">
                 <div className="min-w-0 space-y-1">
-                  <p className="flex flex-wrap items-center gap-2 font-semibold">{p.name}
+                  <p className="flex flex-wrap items-center gap-2 font-semibold">
+                    <button type="button" onClick={(e) => { e.stopPropagation(); setSelectedKey(item.key); }} className="cursor-pointer text-left hover:underline">
+                      {p.name}
+                    </button>
                     <PriorityBadge priority={item.priority} />
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{isReferral ? "Referral contact" : "Hiring contact"}</span>
                     {p.is_alumni && <span className="text-xs font-medium text-amber-700">{alumniLabel}</span>}
@@ -135,7 +151,7 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
                             {applied ? `${stageLabel}${job.applied_at ? ` · ${fmtDate(job.applied_at)}` : ""}` : `Not applied yet · ${stageLabel}`}
                           </span>
                           {job.url && (
-                            <a href={job.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-indigo-700 hover:underline">
+                            <a href={job.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="inline-flex items-center gap-0.5 text-indigo-700 hover:underline">
                               {applied ? "Job" : "Apply first"}<ExternalLink className="size-3" />
                             </a>
                           )}
@@ -149,7 +165,7 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
                   {progress.step === "asked" && <p className="text-xs text-slate-500">{isReferral ? "Referral asked" : "Message sent"} {fmtDate(progress.changed_at)}{progress.followup_at ? ` · follow up ${fmtDate(progress.followup_at)}` : ""}</p>}
                   {nextStep && <p className="text-xs font-semibold text-slate-700">{nextStep}</p>}
                 </div>
-                <div className="flex flex-wrap items-start gap-1.5">
+                <div className="flex flex-wrap items-start gap-1.5" onClick={(e) => e.stopPropagation()}>
                   <a className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white"
                     href={p.linkedin_url!} target="_blank" rel="noreferrer">
                     <ArrowUpRight className="size-3.5" />Open LinkedIn profile
@@ -176,32 +192,22 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
                   </>}
                   {tab === "done" && nextStep === "Replied" && isReferral && <Button size="sm" disabled={disabled} onClick={() => mark(item, "referred", "Referral recorded")}>Mark referred</Button>}
                   {tab === "done" && <Button size="sm" variant="ghost" disabled={disabled} onClick={() => mark(item, progress.connected_at ? "connected" : "new", "Contact reopened")}>Reopen</Button>}
-                  <button type="button" aria-expanded={detailsOpen} aria-label="Show drafts and details" onClick={() => setExpanded(detailsOpen ? null : item.key)}
-                    className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"><ChevronDown className={cx("size-4", detailsOpen && "rotate-180")} /></button>
+                  <button type="button" aria-label="Open profile details" title="Open profile & status panel" onClick={() => setSelectedKey(item.key)}
+                    className="cursor-pointer rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"><ChevronRight className="size-4" /></button>
                 </div>
               </div>
-              {detailsOpen && <div className="mt-3 space-y-3 border-t border-slate-200 pt-3 text-sm">
-                {p.evidence && <p className="text-xs text-slate-600">{p.evidence}</p>}
-                {note && <div className="space-y-1 rounded-lg bg-slate-50 p-3">
-                  <p className="text-xs font-semibold text-slate-600">Connection note ({note.length}/200)</p>
-                  <p className="whitespace-pre-wrap">{note}</p>
-                  {note.length <= 200 ? <Button size="sm" onClick={() => copy(note, "Connection note copied")}>Copy note</Button> :
-                    <p className="text-xs text-slate-600">Shorten this note in the job’s Outreach tab before sending it.</p>}
-                </div>}
-                {message && <div className="space-y-1 rounded-lg bg-slate-50 p-3">
-                  <p className="text-xs font-semibold text-slate-600">{isReferral ? "Referral message" : "LinkedIn message"}</p>
-                  <p className="whitespace-pre-wrap">{message}</p>
-                  {tab !== "queued" && <Button size="sm" onClick={() => copy(message, "LinkedIn message copied")}>Copy message</Button>}
-                  {tab === "new" && <Button size="sm" variant="ghost" disabled={disabled} onClick={markAsked}>Record message sent via Open Profile</Button>}
-                </div>}
-                <div className="flex gap-4 text-xs font-semibold text-indigo-700">
-                  {p.job_url && <a href={p.job_url} target="_blank" rel="noreferrer">Job listing</a>}
-                </div>
-              </div>}
             </li>
           );
         })}
       </ul>
+      {selectedItem && (
+        <LinkedInContactDrawer
+          item={selectedItem}
+          busy={busy === selectedItem.key}
+          onClose={() => setSelectedKey(null)}
+          onMark={mark}
+        />
+      )}
     </section>
   );
 }

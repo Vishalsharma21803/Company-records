@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, Briefcase, Inbox, KanbanSquare, LayoutDashboard, Loader2, Send, Settings } from "lucide-react";
+import { BarChart3, Briefcase, Inbox, KanbanSquare, LayoutDashboard, Loader2, PanelLeftClose, PanelLeftOpen, Send, Settings } from "lucide-react";
 import { cx } from "./ui";
 
 const NAV = [
@@ -16,25 +16,29 @@ const NAV = [
 export function RouteLoading() {
   const path = usePathname();
   const current = NAV.find((n) => n.href === path);
-  const wordmark = (
-    <Link href="/" prefetch={false} className="flex shrink-0 items-center gap-2.5 font-semibold">
-      <span className="workspace-mark grid size-8 place-items-center rounded-lg"><Briefcase className="size-4" /></span>
-      <span>Company Records</span>
-    </Link>
-  );
+  function wordmark(inSidebar: boolean) {
+    return (
+      <Link href="/" prefetch={false} title="Company Records" className={cx("flex min-w-0 items-center gap-2.5 font-semibold", inSidebar ? "workspace-sidebar-brand" : "shrink-0")}>
+        <span className="workspace-mark grid size-8 shrink-0 place-items-center rounded-lg"><Briefcase className="size-4" /></span>
+        <span className={inSidebar ? "workspace-sidebar-label truncate" : "truncate"}>Company Records</span>
+      </Link>
+    );
+  }
   return (
-    <div className="workspace-shell min-h-screen overflow-x-hidden lg:grid lg:grid-cols-[12.75rem_minmax(0,1fr)]" data-testid="route-loading">
-      <aside className="workspace-sidebar sticky top-0 hidden h-dvh flex-col gap-5 border-r p-3 lg:flex" aria-label="Workspace sidebar">
-        <div className="px-2 pt-2">{wordmark}</div>
-        <nav aria-label="Main navigation" className="flex flex-col gap-1">
-          {NAV.map((item) => (
-            <Link key={item.href} href={item.href} prefetch={false} aria-current={path === item.href ? "page" : undefined}
-              className="workspace-nav flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm">
-              {path === item.href ? <Loader2 className="size-4 shrink-0 animate-spin text-indigo-600" /> : <item.icon className="size-4 shrink-0" />}
-              <span>{item.label}</span>
-            </Link>
-          ))}
-        </nav>
+    <div className="workspace-shell min-h-screen lg:grid lg:grid-cols-[var(--sidebar-width,236px)_minmax(0,1fr)]" data-testid="route-loading">
+      <aside className="workspace-sidebar sticky top-0 z-[31] hidden h-dvh flex-col border-r lg:flex" aria-label="Workspace sidebar">
+        <div className="workspace-sidebar-inner flex min-h-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto p-3">
+          <div className="workspace-sidebar-head flex items-center px-2 pt-2">{wordmark(true)}</div>
+          <nav aria-label="Main navigation" className="flex flex-col gap-1">
+            {NAV.map((item) => (
+              <Link key={item.href} href={item.href} prefetch={false} aria-current={path === item.href ? "page" : undefined}
+                className="workspace-nav flex min-w-0 items-center gap-2.5 rounded-lg px-3 py-2 text-sm">
+                {path === item.href ? <Loader2 className="size-4 shrink-0 animate-spin text-indigo-600" /> : <item.icon className="size-4 shrink-0" />}
+                <span className="workspace-sidebar-label truncate">{item.label}</span>
+              </Link>
+            ))}
+          </nav>
+        </div>
       </aside>
       <div className="flex min-w-0 flex-col">
         <header className="workspace-header sticky top-0 z-30 shrink-0 border-b">
@@ -42,8 +46,14 @@ export function RouteLoading() {
             <div className="animate-nav-progress h-full w-1/2 rounded-full bg-indigo-600" />
           </div>
           <div className="flex h-14 w-full items-center gap-2 px-3 sm:px-6">
-            <div className="lg:hidden">{wordmark}</div>
-            <span className="hidden text-sm font-semibold lg:inline">{current?.label ?? "Loading…"}</span>
+            <div className="min-w-0 lg:hidden">{wordmark(false)}</div>
+            <div className="hidden min-w-0 items-center gap-2 lg:flex">
+              <span aria-hidden="true" className="inline-flex shrink-0 items-center justify-center rounded-lg p-1.5 text-[var(--workspace-muted)] opacity-60">
+                <PanelLeftClose className="workspace-sidebar-icon-collapse size-4" />
+                <PanelLeftOpen className="workspace-sidebar-icon-expand size-4" />
+              </span>
+              <span className="truncate text-sm font-semibold">{current?.label ?? "Loading…"}</span>
+            </div>
             <span className="ml-auto inline-flex items-center gap-1.5 text-xs text-slate-500">
               <Loader2 className="size-3.5 animate-spin text-indigo-600" />Loading…
             </span>
