@@ -474,3 +474,61 @@ test("P12 Send all emails (Email-only) deduplicates per job, guards unapplied jo
     await sql.end();
   }
 });
+
+test("P13 Clickable email links render in Outreach preview, Send dialog, HTML part and readable plain-text fallback", async ({ page }) => {
+  const { emailToHtml, emailToPlainText, parseEmailSegments } = await import("../src/lib/email-links");
+  const sample =
+    "Hi Rahul,\n\nHope your week's going well!\n\nFor a quick peek: [Portfolio](https://portfolio-vishal-six.vercel.app) | [Resume](https://drive.google.com/file/d/abc/view) | [Job post](https://jobs.example/role-1)\n\nIgnore unsafe [Bad](javascript:alert(1)) & <b>tag</b>";
+  const html = emailToHtml(sample);
+  expect(html).toContain('<a href="https://portfolio-vishal-six.vercel.app/"');
+  expect(html).toContain(">Portfolio</a>");
+  expect(html).toContain('<a href="https://drive.google.com/file/d/abc/view"');
+  expect(html).toContain(">Resume</a>");
+  expect(html).toContain('<a href="https://jobs.example/role-1"');
+  expect(html).toContain(">Job post</a>");
+  expect(html).not.toContain('href="javascript:');
+  expect(html).toContain("[Bad](javascript:alert(1))");
+  expect(html).toContain("&lt;b&gt;tag&lt;/b&gt;");
+  const plain = emailToPlainText(sample);
+  expect(plain).toContain("Portfolio (https://portfolio-vishal-six.vercel.app/)");
+  expect(plain).toContain("Resume (https://drive.google.com/file/d/abc/view)");
+  expect(plain).not.toContain("[Portfolio](");
+  expect(parseEmailSegments(sample).filter((s) => s.type === "link")).toHaveLength(3);
+
+  const sql = db();
+  let createdJobId: string | null = null;
+  try {
+    const [{ company_id }] = await sql`select company_id from jobs limit 1`;
+    const [job] = await sql`insert into jobs(company_id, title, stage, applied_at, url)
+      values (${company_id}, 'Clickable Link Test Role', 'applied', now(), 'https://jobs.example/click-role') returning id`;
+    createdJobId = String(job.id);
+    const mdBody =
+      "Hi LinkTester,\n\nHope your week's going well!\n\nFor a quick peek: [Portfolio](https://portfolio-vishal-six.vercel.app) | [Resume](https://drive.google.com/file/d/abc/view) | [Job post](https://jobs.example/click-role)";
+    await sql`insert into referrals(job_id, kind, name, title, email, email_status, subject, message)
+      values (${job.id}, 'referral', 'Link Tester', 'SDE-1', 'linktester@example.com', 'verified', 'Referral for Clickable Link Test Role? | Vishal Sharma', ${mdBody})`;
+
+    await login(page);
+    await page.goto("/outreach");
+    const row = item(page, "Link Tester");
+    await row.getByTestId("toggle-item").click();
+    const draftPreview = row.getByTestId("email-draft-preview");
+    await expect(draftPreview.getByRole("link", { name: "Portfolio" })).toHaveAttribute("href", "https://portfolio-vishal-six.vercel.app/");
+    await expect(draftPreview.getByRole("link", { name: "Resume" })).toHaveAttribute("href", "https://drive.google.com/file/d/abc/view");
+    await expect(draftPreview.getByRole("link", { name: "Job post" })).toHaveAttribute("href", "https://jobs.example/click-role");
+
+    await row.getByTestId("send-email").click();
+    const dlg = page.getByTestId("send-dialog");
+    const dlgPreview = dlg.getByTestId("email-link-preview");
+    await expect(dlgPreview).toBeVisible();
+    await expect(dlgPreview.getByRole("link", { name: "Portfolio" })).toHaveAttribute("href", "https://portfolio-vishal-six.vercel.app/");
+    await expect(dlgPreview.getByRole("link", { name: "Job post" })).toHaveAttribute("href", "https://jobs.example/click-role");
+    await dlg.getByRole("button", { name: "Cancel" }).click();
+  } finally {
+    if (createdJobId) {
+      await sql`delete from outreach_emails where job_id = ${createdJobId}`;
+      await sql`delete from referrals where job_id = ${createdJobId}`;
+      await sql`delete from jobs where id = ${createdJobId}`;
+    }
+    await sql.end();
+  }
+});

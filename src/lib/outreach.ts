@@ -3,6 +3,7 @@
 // (schema "public"), Vercel is running Production, Gmail credentials are configured, and the server kill switch is off. Every other case (all test schemas, previews, local runs) records the email in
 // outreach_emails with mode 'capture' and never opens an SMTP connection.
 import { sql, currentSchema } from "./db";
+import { emailToHtml, emailToPlainText } from "./email-links";
 import { logEvent } from "./queries";
 import { followUpDate } from "./followup";
 import { mailAccount, resolveMailAccount, type MailAccount } from "./mail-account";
@@ -288,7 +289,7 @@ export function followupDraft(name: string, jobTitle: string, company: string, j
     `I'm still very interested and would be glad to share more about my work.\n\n${resumeLink ? `My resume: ${resumeLink}\n\n` : ""}Thank you for your time.\n\nBest regards,\n${sender}`;
 }
 
-type Transport = (m: { from: string; to: string; subject: string; text: string; attachments: { filename: string; content: Buffer; contentType: string }[]; inReplyTo?: string; references?: string }) => Promise<{ messageId: string }>;
+type Transport = (m: { from: string; to: string; subject: string; text: string; html?: string; attachments: { filename: string; content: Buffer; contentType: string }[]; inReplyTo?: string; references?: string }) => Promise<{ messageId: string }>;
 
 async function gmailTransport(m: MailAccount): Promise<Transport> {
   const nodemailer = (await import("nodemailer")).default;
@@ -329,7 +330,9 @@ export async function sendOutreachEmail(input: { referral_id: string; kind: "fir
 
   const profile = await getProfile();
   const link = profile.resume_link?.trim() || "";
-  const text = link && !body.includes(link) ? `${body}\n\nResume: ${link}` : body;
+  const rawText = link && !body.includes(link) ? `${body}\n\nResume: ${link}` : body;
+  const plainText = emailToPlainText(rawText);
+  const html = emailToHtml(rawText);
   const [resume] = await sql`select id, filename, pdf from (${outreachResume(String(r.job_id))}) as attachment`;
   if (!resume?.pdf) throw new SendError("Attach a résumé PDF to this job before sending.", 409, "missing_resume");
   const [prev] = input.kind === "followup" ? await sql`select message_id from outreach_emails where referral_id = ${r.id} and kind = 'first' and status = 'sent'` : [];
@@ -338,7 +341,7 @@ export async function sendOutreachEmail(input: { referral_id: string; kind: "fir
   let row;
   try {
     [row] = await sql`insert into outreach_emails (referral_id, job_id, kind, mode, to_addr, subject, body, resume_id, attachment_filename)
-      values (${r.id}, ${r.job_id}, ${input.kind}, ${mode}, ${r.email}, ${subject}, ${text}, ${resume.id}, ${resume.filename}) returning id`;
+      values (${r.id}, ${r.job_id}, ${input.kind}, ${mode}, ${r.email}, ${subject}, ${rawText}, ${resume.id}, ${resume.filename}) returning id`;
   } catch (e) {
     if ((e as { code?: string }).code === "23505") throw new SendError(input.kind === "first" ? "This contact was already emailed." : "The follow-up was already sent.", 409, "duplicate");
     throw e;
@@ -350,7 +353,7 @@ export async function sendOutreachEmail(input: { referral_id: string; kind: "fir
       const account = await mailAccount();
       const send = opts.transport ?? (account && (await currentMode()) === "live" ? await gmailTransport(account) : null);
       if (!send || !account) throw new Error("live sending is not enabled on this server");
-      const res = await send({ from: `"${signature(profile).replace(/["\r\n]/g, "")}" <${account.address}>`, to: r.email, subject, text,
+      const res = await send({ from: `"${signature(profile).replace(/["\r\n]/g, "")}" <${account.address}>`, to: r.email, subject, text: plainText, html,
         attachments: [{ filename: resume.filename, content: Buffer.from(resume.pdf as Buffer), contentType: "application/pdf" }],
         ...(prev?.message_id ? { inReplyTo: prev.message_id, references: prev.message_id } : {}) });
       messageId = res.messageId;
