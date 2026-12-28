@@ -1,6 +1,7 @@
 "use client";
-import { useMemo, useRef, useState } from "react";
-import { AlertCircle, Check, CheckCircle2, ChevronDown, ExternalLink, Mail, Search, Send, UserRound, UsersRound } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { AlertCircle, Check, CheckCircle2, ChevronDown, ExternalLink, Mail, MessageSquare, Search, Send, UserRound, UsersRound } from "lucide-react";
 import type { LinkedInItem, LinkedInProgress, QueueItem, QueueState } from "@/lib/outreach";
 import { isAppliedStage } from "@/lib/stages";
 import { useAlumniLabel } from "./Me";
@@ -16,7 +17,7 @@ import { PriorityBadge, PrioritySelect, type PriorityFilter } from "./OutreachPr
 import { Button, cx, fmtDate, inputCls, useToast } from "./ui-extra";
 
 type Queue = { items: QueueItem[]; linkedin: LinkedInItem[]; mode: "live" | "capture"; live_switch: boolean; live_blocker: string | null; cap: number; sent_today: number; today: string; counts: Record<QueueState, number> };
-const TABS: [QueueState | "send", string][] = [["send", "To send"], ["followup", "Follow-up due"], ["waiting", "Waiting for reply"], ["done", "Replied / closed"]];
+const TABS: [QueueState | "send", string][] = [["send", "To send"], ["followup", "Follow-up due"], ["waiting", "Waiting for reply"], ["replied", "Replied"], ["done", "Referred / closed"]];
 const KIND: Record<string, string> = { recruiter: "Recruiter", hiring_manager: "Hiring manager", post_author: "Post author", referral: "Referral" };
 const STAGE: Record<string, string> = { ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening", interview: "Interview", rejected: "Rejected", ghosted: "Ghosted" };
 const STAGE_FILTER_KEYS = ["ready", "tailoring", "applied", "screening", "interview"] as const;
@@ -31,6 +32,8 @@ function followupBody(it: QueueItem, resumeLink: string, sender: string) {
 export function OutreachPage({ initial, slackThread, resumeLink, sender }: { initial: Queue; slackThread?: string; resumeLink: string; sender: string }) {
   const alumniLabel = useAlumniLabel();
   const toast = useToast();
+  const searchParams = useSearchParams();
+  const deepContactId = searchParams.get("contact");
   const [q, setQ] = useState(initial);
   const [tab, setTab] = useState<QueueState | "send">("send");
   const [stage, setStage] = useState("all");
@@ -42,7 +45,27 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
   const [sending, setSending] = useState<SendTarget | null>(null);
   const [sendingAll, setSendingAll] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [threadRefreshToken, setThreadRefreshToken] = useState(0);
   const refreshRef = useRef<AbortController | null>(null);
+  const deepLinkedRef = useRef(false);
+
+  useEffect(() => {
+    if (!deepContactId || deepLinkedRef.current) return;
+    const emailMatch = q.items.find((it) => it.ids.includes(deepContactId));
+    if (emailMatch) {
+      deepLinkedRef.current = true;
+      setChannel("email");
+      setTab(emailMatch.state === "to_send" ? "send" : emailMatch.state);
+      setDrawerKey(emailMatch.key);
+      return;
+    }
+    const liMatch = q.linkedin.find((it) => it.ids.includes(deepContactId));
+    if (liMatch) {
+      deepLinkedRef.current = true;
+      setChannel("linkedin");
+    }
+  }, [deepContactId, q.items, q.linkedin]);
+
   async function reload() {
     refreshRef.current?.abort();
     const refresh = new AbortController();
@@ -59,13 +82,14 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
   }
   function applyLinkedInStatus(contact: LinkedInItem, progress: LinkedInProgress) {
     const { step } = progress;
-    const closed = step === "replied" || step === "referred" || step === "no_reply";
+    const isReplied = step === "replied";
+    const closed = step === "referred" || step === "no_reply";
     setQ((current) => ({
       ...current,
       linkedin: current.linkedin.map((item) => {
         if (item.primary.linkedin_url !== contact.primary.linkedin_url) return item;
-        const state = closed ? "done" : step === "asked" ? "waiting" : "to_send";
-        return { ...item, state, progress, outcome: closed ? step : undefined, heldBy: undefined, heldUntil: undefined };
+        const state: QueueState = isReplied ? "replied" : closed ? "done" : step === "asked" ? "waiting" : "to_send";
+        return { ...item, state, progress, outcome: (isReplied || closed) ? step : undefined, heldBy: undefined, heldUntil: undefined };
       }),
     }));
   }
@@ -73,6 +97,16 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
     const r = await fetch("/api/outreach/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids, status }) }).catch(() => null);
     if (!r?.ok) { toast("Couldn't update", false); return; }
     toast(msg); await reload();
+  }
+  async function markLinkedInRepliedById(referralId: string) {
+    const r = await fetch("/api/outreach/linkedin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: referralId, step: "replied" }),
+    }).catch(() => null);
+    if (!r?.ok) { toast("Couldn't update LinkedIn status", false); return; }
+    toast("LinkedIn marked replied");
+    await reload();
   }
   const shown = useMemo(() => q.items.filter((i) => {
     const inTab = tab === "send" ? i.state === "to_send" : i.state === tab;
@@ -148,7 +182,17 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
           <Button size="sm" variant={channel === "email" ? "primary" : "ghost"} aria-pressed={channel === "email"} onClick={() => { setChannel("email"); setDrawerKey(null); }}><Mail className="size-4" />Email</Button>
           <Button size="sm" variant={channel === "linkedin" ? "primary" : "ghost"} aria-pressed={channel === "linkedin"} onClick={() => { setChannel("linkedin"); setDrawerKey(null); }}><UsersRound className="size-4" />LinkedIn</Button>
         </div>
-        {channel === "linkedin" ? <LinkedInOutreach items={q.linkedin} reload={reload} onStatusSaved={applyLinkedInStatus} /> : <section aria-label="Email outreach" className="space-y-4">
+        {channel === "linkedin" ? (
+          <LinkedInOutreach
+            items={q.linkedin}
+            reload={reload}
+            onStatusSaved={applyLinkedInStatus}
+            onSendReply={(target) => setSending(target)}
+            onMarkEmailReplied={(ids, name) => setStatus(ids, "replied", `${name} marked replied on Email`)}
+            threadRefreshToken={threadRefreshToken}
+            initialContactId={deepContactId}
+          />
+        ) : <section aria-label="Email outreach" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div role="tablist" aria-label="Email queue" className="flex min-w-0 gap-1 overflow-x-auto scrollbar-thin">
             {TABS.map(([k, l]) => (
@@ -200,6 +244,12 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
                       <PriorityBadge priority={i.priority} />
                       <span className="rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600 ring-1 ring-slate-200">{KIND[i.kind] ?? i.kind}</span>
                       {p.is_alumni && <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800 ring-1 ring-amber-200">{alumniLabel}</span>}
+                      {i.needs_reply && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-900" data-testid="needs-reply-badge">Needs reply</span>}
+                      {(i.message_count ?? 0) > 0 && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-600">
+                          <MessageSquare className="size-3" />{i.message_count}
+                        </span>
+                      )}
                       {i.outcome && <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-800">{OUTCOME[i.outcome]}</span>}
                     </p>
                     <p className="text-xs text-slate-500">{p.title ? `${p.title} · ` : ""}<b className="text-slate-700">{p.company}</b></p>
@@ -241,6 +291,11 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
                       <Button size="sm" data-testid="mark-replied" onClick={() => setStatus(i.ids, "replied", `${p.name} replied`)}>Replied</Button>
                       <Button size="sm" variant="ghost" data-testid="mark-no-reply" onClick={() => setStatus(i.ids, "no_reply", `Closed: no reply from ${p.name}`)}>No reply</Button>
                     </>}
+                    {i.state === "replied" && <>
+                      {i.kind === "referral" && <Button size="sm" onClick={() => setStatus(i.ids, "referred", `${p.name} referred you`)}>Mark referred</Button>}
+                      <Button size="sm" variant="ghost" onClick={() => setStatus(i.ids, "no_reply", `Closed: no reply from ${p.name}`)}>No reply</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setStatus(i.ids, "to_contact", "Moved back to To send")}>Reopen</Button>
+                    </>}
                     {i.state === "done" && <Button size="sm" variant="ghost" onClick={() => setStatus(i.ids, "to_contact", "Moved back to To send")}>Reopen</Button>}
                     <button type="button" aria-expanded={isOpen} aria-label="Show messages" data-testid="toggle-item" onClick={() => setOpen(isOpen ? null : i.key)} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"><ChevronDown className={cx("size-4 transition", isOpen && "rotate-180")} /></button>
                   </div>
@@ -269,9 +324,16 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
         const canFollowup = !!p.email && drawerItem.state === "followup" && !!p.first_email_at;
         return (
           <EmailContactDrawer
+            key={drawerItem.key}
             item={drawerItem}
+            threadRefreshToken={threadRefreshToken}
             onClose={() => setDrawerKey(null)}
             onSetStatus={setStatus}
+            onThreadChanged={() => void reload()}
+            onSendReply={(target) => setSending(target)}
+            onMarkOtherChannel={async (ch) => {
+              if (ch === "linkedin") await markLinkedInRepliedById(p.id);
+            }}
             onSendEmail={canEmailFirst ? () => {
               setDrawerKey(null);
               setSending({
@@ -291,7 +353,19 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
           />
         );
       })()}
-      {sending && <SendEmailDialog target={sending} mode={q.mode} sentToday={q.sent_today} cap={q.cap} onClose={() => setSending(null)} onSent={() => reload()} />}
+      {sending && (
+        <SendEmailDialog
+          target={sending}
+          mode={q.mode}
+          sentToday={q.sent_today}
+          cap={q.cap}
+          onClose={() => setSending(null)}
+          onSent={() => {
+            setThreadRefreshToken((t) => t + 1);
+            void reload();
+          }}
+        />
+      )}
       {sendingAll && (
         <SendAllEmailsDialog
           targets={bulkBatch.targets}

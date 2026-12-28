@@ -13,8 +13,9 @@ const STAGE_LABEL: Record<string, string> = {
 };
 
 export type SendTarget = {
-  referral_id: string; kind: "first" | "followup"; name: string; email: string; email_status: string | null;
+  referral_id: string; kind: "first" | "followup" | "reply"; name: string; email: string; email_status: string | null;
   subject: string; body: string; attachment: string | null; company: string; job_title: string;
+  job_id?: string; has_inbound_email?: boolean;
   job_stage?: string | null; applied_at?: string | null; job_url?: string | null;
 };
 
@@ -23,23 +24,29 @@ export function SendEmailDialog({ target, mode: initialMode, sentToday, cap, onC
   target: SendTarget; mode: "live" | "capture"; sentToday: number; cap: number; onClose: () => void; onSent: (r: { sent_today: number }) => void;
 }) {
   const toast = useToast();
+  const isReply = target.kind === "reply";
   const [mode] = useState(initialMode);
   const [subject, setSubject] = useState(target.subject);
   const [body, setBody] = useState(target.body);
+  const [attachResume, setAttachResume] = useState(!isReply);
   const [risky, setRisky] = useState(false);
   const [sendBeforeApply, setSendBeforeApply] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const clientRequestIdRef = useRef<string>(isReply ? crypto.randomUUID() : "");
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
   useEffect(() => () => { mountedRef.current = false; }, []);
-  const needsRisky = !["verified", "published"].includes(String(target.email_status));
-  const applied = target.job_stage ? isAppliedStage(target.job_stage) : true;
+  const needsRisky = !["verified", "published"].includes(String(target.email_status)) && !(isReply && target.has_inbound_email);
+  const applied = isReply ? true : (target.job_stage ? isAppliedStage(target.job_stage) : true);
   const stageLabel = target.job_stage ? (STAGE_LABEL[target.job_stage] ?? target.job_stage) : "";
   const capped = sentToday >= cap;
-  const canSend = !busy && !capped && !!target.attachment && subject.trim() && body.trim() && (!needsRisky || risky) && (applied || sendBeforeApply);
+  const attachmentOk = isReply ? (!attachResume || !!target.attachment) : !!target.attachment;
+  const canSend = !busy && !capped && attachmentOk && subject.trim() && body.trim() && (!needsRisky || risky) && (applied || sendBeforeApply);
+
   async function checkServerStatus(): Promise<{ status: "sent" | "sending" | "failed" | "none"; sent_today: number } | null> {
     const qs = new URLSearchParams({ referral_id: target.referral_id, kind: target.kind });
+    if (isReply && clientRequestIdRef.current) qs.set("client_request_id", clientRequestIdRef.current);
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const check = await fetch(`/api/outreach/send?${qs}`, { cache: "no-store" });
@@ -56,6 +63,7 @@ export function SendEmailDialog({ target, mode: initialMode, sentToday, cap, onC
     }
     return null;
   }
+
   async function send() {
     if (!canSend || inFlightRef.current) return;
     inFlightRef.current = true;
@@ -67,12 +75,21 @@ export function SendEmailDialog({ target, mode: initialMode, sentToday, cap, onC
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: ctrl.signal,
-        body: JSON.stringify({ referral_id: target.referral_id, kind: target.kind, subject, body, confirm: true, expected_mode: mode, confirm_risky: needsRisky ? risky : undefined }),
+        body: JSON.stringify({
+          referral_id: target.referral_id,
+          kind: target.kind,
+          subject,
+          body,
+          confirm: true,
+          expected_mode: mode,
+          confirm_risky: needsRisky ? risky : undefined,
+          ...(isReply ? { attach_resume: attachResume, client_request_id: clientRequestIdRef.current, job_id: target.job_id } : {}),
+        }),
       });
       const d = await r.json().catch(() => ({}));
       if (!mountedRef.current) return;
       if (!r.ok) { setErr(d.error || `Couldn't send (HTTP ${r.status})`); return; }
-      toast(d.mode === "live" ? `Email sent to ${target.name}` : `Test mode: email recorded, not sent`);
+      toast(d.mode === "live" ? (isReply ? `Reply sent to ${target.name}` : `Email sent to ${target.name}`) : `Test mode: email recorded, not sent`);
       onSent(d); onClose();
     } catch (e) {
       const server = await checkServerStatus();
@@ -94,8 +111,11 @@ export function SendEmailDialog({ target, mode: initialMode, sentToday, cap, onC
       if (mountedRef.current) setBusy(false);
     }
   }
+
+  const title = target.kind === "reply" ? "Send this reply?" : target.kind === "followup" ? "Send follow-up email?" : "Send this email?";
+
   return (
-    <Modal title={target.kind === "followup" ? "Send follow-up email?" : "Send this email?"} onClose={() => { if (!busy) onClose(); }}>
+    <Modal title={title} onClose={() => { if (!busy) onClose(); }}>
       <div className="space-y-3" data-testid="send-dialog">
         <div className={cx("flex items-start gap-2 rounded-lg px-3 py-2 text-sm", mode === "live" ? "bg-amber-50 text-amber-900 ring-1 ring-amber-200" : "bg-slate-100 text-slate-700")} data-testid="send-mode">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
@@ -104,15 +124,15 @@ export function SendEmailDialog({ target, mode: initialMode, sentToday, cap, onC
             : <span><b>Test mode:</b> No email is delivered. Test databases record the attempt.</span>}
         </div>
         <p className="text-sm"><span className="font-semibold">To:</span> {target.name} &lt;{target.email}&gt;</p>
-        <div className={cx("rounded-lg px-3 py-2 text-xs ring-1", applied ? "bg-emerald-50/70 text-emerald-950 ring-emerald-200" : "bg-amber-50 text-amber-950 ring-amber-200")} data-testid="send-job-status" data-applied={applied ? "true" : "false"}>
+        <div className={cx("rounded-lg px-3 py-2 text-xs ring-1", applied ? "bg-emerald-50 text-emerald-900 ring-emerald-200" : "bg-amber-50 text-amber-900 ring-amber-200")} data-testid="send-job-status" data-applied={applied ? "true" : "false"}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-slate-900">Job: {target.job_title} · {target.company}</span>
             <span className={cx("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold", applied ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900")}>
               {applied ? <CheckCircle2 className="size-3" /> : <AlertCircle className="size-3" />}
-              {applied ? `${stageLabel || "Applied"}${target.applied_at ? ` · ${fmtDate(target.applied_at)}` : ""}` : `Not applied yet · ${stageLabel}`}
+              {isReply ? (stageLabel || "In conversation") : applied ? `${stageLabel || "Applied"}${target.applied_at ? ` · ${fmtDate(target.applied_at)}` : ""}` : `Not applied yet · ${stageLabel}`}
             </span>
           </div>
-          {!applied && (
+          {!isReply && !applied && (
             <p className="mt-1.5 text-amber-900" data-testid="not-applied-warning">
               You haven&apos;t applied for this job yet. Apply first before emailing, or confirm below if you want to reach out beforehand.
               {target.job_url && <> <a href={target.job_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-semibold text-indigo-700 underline">Open job listing<ExternalLink className="size-3" /></a></>}
@@ -122,8 +142,8 @@ export function SendEmailDialog({ target, mode: initialMode, sentToday, cap, onC
             <a href={target.job_url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-0.5 text-indigo-700 hover:underline">Open job listing<ExternalLink className="size-3" /></a>
           )}
         </div>
-        {!applied && (
-          <label className="flex items-start gap-2 rounded-lg bg-amber-50/70 px-3 py-2 text-sm text-amber-950 ring-1 ring-amber-200">
+        {!isReply && !applied && (
+          <label className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
             <input type="checkbox" data-testid="confirm-not-applied" checked={sendBeforeApply} onChange={(e) => setSendBeforeApply(e.target.checked)} className="mt-0.5" />
             <span>I know I haven&apos;t applied for <b>{target.job_title}</b> yet. Send this email anyway.</span>
           </label>
@@ -140,9 +160,27 @@ export function SendEmailDialog({ target, mode: initialMode, sentToday, cap, onC
             <EmailBodyPreview text={body} />
           </div>
         )}
-        <p className="flex items-center gap-1.5 text-xs text-slate-600" data-testid="send-attachment"><Paperclip className="size-3.5" />
-          {target.attachment ? <>Attached: <b>{target.attachment}</b> Your Drive resume link stays in the text.</> : "Attach a résumé PDF to this job before sending."}
-        </p>
+        {isReply ? (
+          <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700" data-testid="send-attachment">
+            <input
+              type="checkbox"
+              data-testid="attach-resume-checkbox"
+              disabled={!target.attachment}
+              checked={attachResume && Boolean(target.attachment)}
+              onChange={(e) => setAttachResume(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              {target.attachment
+                ? <>Attach résumé PDF (<b>{target.attachment}</b>) — leave unchecked for normal replies unless they asked for it.</>
+                : "No résumé PDF attached to this job (reply will be sent without an attachment)."}
+            </span>
+          </label>
+        ) : (
+          <p className="flex items-center gap-1.5 text-xs text-slate-600" data-testid="send-attachment"><Paperclip className="size-3.5" />
+            {target.attachment ? <>Attached: <b>{target.attachment}</b> Your Drive resume link stays in the text.</> : "Attach a résumé PDF to this job before sending."}
+          </p>
+        )}
         {needsRisky && (
           <label className="flex items-start gap-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800 ring-1 ring-rose-200">
             <input type="checkbox" data-testid="confirm-risky" checked={risky} onChange={(e) => setRisky(e.target.checked)} className="mt-0.5" />

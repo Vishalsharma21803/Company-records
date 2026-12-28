@@ -1,19 +1,20 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
-import { AlertCircle, ArrowUpRight, CheckCircle2, ChevronRight, ExternalLink, Search } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle, ArrowUpRight, CheckCircle2, ChevronRight, ExternalLink, MessageSquare, Search } from "lucide-react";
 import type { LinkedInItem, LinkedInProgress, LinkedInStep } from "@/lib/outreach";
 import { isAppliedStage } from "@/lib/stages";
 import { useAlumniLabel } from "./Me";
 import { Button, copyText, cx, fmtDate, inputCls, useToast } from "./ui-extra";
 import { LinkedInContactDrawer } from "./OutreachContactDrawer";
 import { PriorityBadge, PrioritySelect, type PriorityFilter } from "./OutreachPriority";
+import type { SendTarget } from "./SendEmailDialog";
 
 const STAGE: Record<string, string> = { ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening", interview: "Interview", offer: "Offer", blocked: "Couldn't apply", rejected: "Rejected", ghosted: "Ghosted" };
 
 const QUEUES = {
   new: "To connect", invited: "Requests sent", connected: "Connected · ready to message",
-  asked: "Waiting for reply", followup: "Follow-up due", queued: "Backup referrals", done: "Replied / closed",
+  asked: "Waiting for reply", followup: "Follow-up due", queued: "Backup referrals", replied: "Replied", done: "Referred / closed",
 } as const;
 type Queue = keyof typeof QUEUES;
 const CONTACT_TYPES = { all: "All contacts", hiring: "Hiring contacts", referral: "Referral contacts" } as const;
@@ -26,20 +27,29 @@ const HELP: Record<Queue, string> = {
   asked: "Your LinkedIn message is recorded. Mark the outcome here when you hear back.",
   followup: "These contacts are due for a follow-up. Open their profile to continue the conversation.",
   queued: "These are backup referral contacts at companies where two referrals are already active or suggested. You can open their profiles or record outreach directly.",
-  done: "Review replies, successful referrals, and closed conversations.",
+  replied: "Active conversations. Open a person to log replies, discuss with dot, and draft your next response.",
+  done: "Review completed referrals and closed conversations.",
 };
 
 function queue(item: LinkedInItem): Queue {
-  if (item.state === "followup" || item.state === "done") return item.state;
+  if (item.state === "followup" || item.state === "replied" || item.state === "done") return item.state;
   const step = item.progress.step;
   if (step === "invited" || step === "connected" || step === "asked") return step;
+  if (step === "replied") return "replied";
+  if (step === "referred" || step === "no_reply") return "done";
   return item.state === "queued" ? "queued" : "new";
 }
 
-export function LinkedInOutreach({ items, reload, onStatusSaved }: {
+export function LinkedInOutreach({
+  items, reload, onStatusSaved, onSendReply, onMarkEmailReplied, threadRefreshToken = 0, initialContactId,
+}: {
   items: LinkedInItem[];
   reload: () => Promise<void>;
   onStatusSaved: (item: LinkedInItem, progress: LinkedInProgress) => void;
+  onSendReply?: (target: SendTarget) => void;
+  onMarkEmailReplied?: (ids: string[], name: string) => Promise<void>;
+  threadRefreshToken?: number;
+  initialContactId?: string | null;
 }) {
   const alumniLabel = useAlumniLabel();
   const toast = useToast();
@@ -51,6 +61,17 @@ export function LinkedInOutreach({ items, reload, onStatusSaved }: {
   const [busy, setBusy] = useState<string | null>(null);
   const saving = useRef(false);
   const [saveError, setSaveError] = useState<{ key: string; message: string } | null>(null);
+  const deepLinkedRef = useRef(false);
+
+  useEffect(() => {
+    if (!initialContactId || deepLinkedRef.current) return;
+    const match = items.find((it) => it.ids.includes(initialContactId));
+    if (match) {
+      deepLinkedRef.current = true;
+      setTab(queue(match));
+      setSelectedKey(match.key);
+    }
+  }, [initialContactId, items]);
   const groups = useMemo(() => {
     const grouped: Partial<Record<Queue, LinkedInItem[]>> = {};
     for (const item of items) {
@@ -179,6 +200,12 @@ export function LinkedInOutreach({ items, reload, onStatusSaved }: {
                     <PriorityBadge priority={item.priority} />
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{isReferral ? "Referral contact" : "Hiring contact"}</span>
                     {p.is_alumni && <span className="text-xs font-medium text-amber-700">{alumniLabel}</span>}
+                    {item.needs_reply && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900" data-testid="needs-reply-badge">Needs reply</span>}
+                    {(item.message_count ?? 0) > 0 && (
+                      <span className="inline-flex items-center gap-0.5 rounded-full bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+                        <MessageSquare className="size-3" />{item.message_count}
+                      </span>
+                    )}
                   </p>
                   <p className="text-sm text-slate-600">{[p.title, p.company].filter(Boolean).join(" · ")}</p>
                   <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600" data-testid="item-jobs">
@@ -234,7 +261,11 @@ export function LinkedInOutreach({ items, reload, onStatusSaved }: {
                     {isReferral && <Button size="sm" disabled={disabled} onClick={() => mark(item, "referred", "Referral recorded")}>Mark referred</Button>}
                     <Button size="sm" variant="ghost" disabled={disabled} onClick={() => mark(item, "no_reply", "Closed with no reply")}>No reply</Button>
                   </>}
-                  {tab === "done" && nextStep === "Replied" && isReferral && <Button size="sm" disabled={disabled} onClick={() => mark(item, "referred", "Referral recorded")}>Mark referred</Button>}
+                  {tab === "replied" && <>
+                    {isReferral && <Button size="sm" disabled={disabled} onClick={() => mark(item, "referred", "Referral recorded")}>Mark referred</Button>}
+                    <Button size="sm" variant="ghost" disabled={disabled} onClick={() => mark(item, "no_reply", "Closed with no reply")}>No reply</Button>
+                    <Button size="sm" variant="ghost" disabled={disabled} onClick={() => mark(item, progress.connected_at ? "connected" : "new", "Contact reopened")}>Reopen</Button>
+                  </>}
                   {tab === "done" && <Button size="sm" variant="ghost" disabled={disabled} onClick={() => mark(item, progress.connected_at ? "connected" : "new", "Contact reopened")}>Reopen</Button>}
                   <button type="button" aria-label="Open profile details" title="Open profile & status panel" onClick={() => setSelectedKey(item.key)}
                     className="cursor-pointer rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"><ChevronRight className="size-4" /></button>
@@ -246,11 +277,18 @@ export function LinkedInOutreach({ items, reload, onStatusSaved }: {
       </ul>
       {selectedItem && (
         <LinkedInContactDrawer
+          key={selectedItem.key}
           item={selectedItem}
           busy={busy === selectedItem.key}
           saveError={saveError?.key === selectedItem.key ? saveError.message : undefined}
+          threadRefreshToken={threadRefreshToken}
           onClose={() => setSelectedKey(null)}
           onMark={mark}
+          onThreadChanged={() => void reload()}
+          onSendReply={onSendReply}
+          onMarkOtherChannel={onMarkEmailReplied ? async (ch) => {
+            if (ch === "email") await onMarkEmailReplied(selectedItem.ids, selectedItem.primary.name);
+          } : undefined}
         />
       )}
     </section>

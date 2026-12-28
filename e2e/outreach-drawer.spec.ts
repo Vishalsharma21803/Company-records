@@ -68,13 +68,13 @@ test("D1 LinkedIn Outreach side drawer opens on person click, shows profile & dr
   await statusSelect.selectOption("referred");
   await expect(statusSelect).toHaveValue("referred");
 
-  // Close with Escape and verify contact is now under "Replied / closed" tab
+  // Close with Escape and verify contact is now under "Referred / closed" tab
   await page.keyboard.press("Escape");
   await expect(drawer).toHaveCount(0);
-  await page.getByRole("tab", { name: /Replied \/ closed/ }).click();
+  await page.getByRole("tab", { name: /Referred \/ closed/ }).click();
   await expect(page.getByTestId("linkedin-contact").filter({ hasText: "Ref One" })).toBeVisible();
 
-  // Reopen drawer from Replied / closed tab, reset back to "new" so fixture state stays clean
+  // Reopen drawer from Referred / closed tab, reset back to "new" so fixture state stays clean
   await page.getByTestId("linkedin-contact").filter({ hasText: "Ref One" }).click();
   await expect(drawer).toBeVisible();
   await drawer.getByTestId("linkedin-drawer-status").selectOption("new");

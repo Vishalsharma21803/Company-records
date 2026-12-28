@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { AlertCircle, ArrowUpRight, Briefcase, Check, CheckCircle2, Copy, ExternalLink, FileText, Loader2, Mail, Sparkles, UserRound, X } from "lucide-react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { AlertCircle, ArrowUpRight, Briefcase, Check, CheckCircle2, Copy, ExternalLink, FileText, Loader2, Mail, MessageSquare, Sparkles, UserRound, X } from "lucide-react";
 import type { LinkedInItem, LinkedInStep, QueueItem } from "@/lib/outreach";
 import { isAppliedStage } from "@/lib/stages";
-import { useAlumniLabel } from "./Me";
+import { useAlumniLabel, useMe } from "./Me";
 import { EmailBodyPreview } from "./EmailBodyPreview";
 import { PriorityBadge } from "./OutreachPriority";
+import { OutreachThreadPanel } from "./OutreachThreadPanel";
+import type { SendTarget } from "./SendEmailDialog";
 import { Button, copyText, cx, fmtDate, useToast } from "./ui-extra";
 
 const STAGE: Record<string, string> = {
@@ -54,8 +56,8 @@ const EMAIL_STATUS_TONE: Record<string, string> = {
   no_reply: "bg-zinc-100 text-zinc-700 ring-zinc-200",
 };
 
-/** Escape closes, Tab stays inside the panel, and focus returns to the person that was clicked. */
-function useDialogKeys(onClose: () => void) {
+/** Escape closes (unless a nested <dialog> is open or unsaved text is in progress), Tab stays inside the panel, and focus returns on close. */
+function useDialogKeys(onClose: () => void, dirtyRef: MutableRefObject<boolean>) {
   const ref = useRef<HTMLElement>(null);
   const closeRef = useRef(onClose);
   useEffect(() => { closeRef.current = onClose; });
@@ -63,10 +65,23 @@ function useDialogKeys(onClose: () => void) {
     const opener = document.activeElement as HTMLElement | null;
     ref.current?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { closeRef.current(); return; }
+      // Never intercept Escape or Tab when a nested native <dialog> (e.g. SendEmailDialog) is open above the drawer.
+      if (document.querySelector("dialog[open]")) return;
+      if (e.key === "Escape") {
+        const active = document.activeElement as HTMLElement | null;
+        if (dirtyRef.current && active && (active.tagName === "TEXTAREA" || active.tagName === "INPUT")) {
+          active.blur();
+          return;
+        }
+        if (dirtyRef.current && !window.confirm("You have unsaved message text. Close anyway?")) return;
+        closeRef.current();
+        return;
+      }
       const panel = ref.current;
       if (e.key !== "Tab" || !panel) return;
-      const stops = [...panel.querySelectorAll<HTMLElement>("a[href], button:not(:disabled), select:not(:disabled)")];
+      const stops = [...panel.querySelectorAll<HTMLElement>(
+        'a[href], button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      )];
       if (!stops.length) return;
       const first = stops[0];
       const last = stops[stops.length - 1];
@@ -82,7 +97,7 @@ function useDialogKeys(onClose: () => void) {
       document.removeEventListener("keydown", onKey);
       if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
-  }, []);
+  }, [dirtyRef]);
   return ref;
 }
 
@@ -113,16 +128,25 @@ export function LinkedInContactDrawer({
   item,
   busy,
   saveError,
+  threadRefreshToken = 0,
   onClose,
   onMark,
+  onThreadChanged,
+  onSendReply,
+  onMarkOtherChannel,
 }: {
   item: LinkedInItem;
   busy: boolean;
   saveError?: string;
+  threadRefreshToken?: number;
   onClose: () => void;
   onMark: (item: LinkedInItem, step: LinkedInStep, label: string) => Promise<void>;
+  onThreadChanged?: () => void;
+  onSendReply?: (target: SendTarget) => void;
+  onMarkOtherChannel?: (channel: "linkedin" | "email") => Promise<void>;
 }) {
   const alumniLabel = useAlumniLabel();
+  const { owner } = useMe();
   const toast = useToast();
   const [copied, setCopied] = useState<string | null>(null);
   const { primary: p, progress } = item;
@@ -133,7 +157,11 @@ export function LinkedInContactDrawer({
     && (o.value !== "connected" || progress.step === "connected")); // connecting is recorded together with the message
   const currentStep = progress.step;
 
-  const panelRef = useDialogKeys(onClose);
+  const defaultInnerTab: "profile" | "thread" =
+    item.needs_reply || currentStep === "asked" || currentStep === "replied" ? "thread" : "profile";
+  const [innerTab, setInnerTab] = useState<"profile" | "thread">(defaultInnerTab);
+  const dirtyRef = useRef(false);
+  const panelRef = useDialogKeys(onClose, dirtyRef);
 
   useEffect(() => {
     if (!copied) return;
@@ -153,7 +181,7 @@ export function LinkedInContactDrawer({
       <aside
         ref={panelRef}
         tabIndex={-1}
-        className="workspace-detail animate-slide-in outline-none absolute inset-y-0 right-0 flex w-full max-w-xl flex-col bg-white shadow-2xl sm:inset-y-3 sm:right-3 sm:rounded-2xl sm:border sm:border-slate-200"
+        className="workspace-detail animate-slide-in outline-none absolute inset-y-0 right-0 flex w-full max-w-2xl flex-col bg-white shadow-2xl sm:inset-y-3 sm:right-3 sm:rounded-2xl sm:border sm:border-slate-200"
         data-testid="linkedin-contact-drawer"
       >
         {/* Header — matches Board Drawer style */}
@@ -280,10 +308,59 @@ export function LinkedInContactDrawer({
               </>
             )}
           </div>
+          {/* Inner drawer tabs (flex-wrap for 375px zero horizontal overflow) */}
+          <div role="tablist" aria-label="Contact sections" className="mt-3 flex flex-wrap gap-1.5 border-t border-slate-100 pt-2.5">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={innerTab === "thread"}
+              data-testid="drawer-tab-thread"
+              onClick={() => setInnerTab("thread")}
+              className={cx(
+                "inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold",
+                innerTab === "thread" ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200",
+              )}
+            >
+              <MessageSquare className="size-3.5" />
+              Conversation &amp; {owner ? "dot" : "AI"}
+              {(item.message_count ?? 0) > 0 && <span className="tabular-nums opacity-80">{item.message_count}</span>}
+              {item.needs_reply && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">Reply</span>}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={innerTab === "profile"}
+              data-testid="drawer-tab-profile"
+              onClick={() => setInnerTab("profile")}
+              className={cx(
+                "inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold",
+                innerTab === "profile" ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200",
+              )}
+            >
+              <UserRound className="size-3.5" />Profile &amp; Jobs
+            </button>
+          </div>
         </div>
 
         {/* Scrollable details body */}
         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 scrollbar-thin sm:px-6 sm:py-5">
+          {innerTab === "thread" ? (
+            <OutreachThreadPanel
+              key={item.key}
+              item={item}
+              defaultChannel="linkedin"
+              refreshToken={threadRefreshToken}
+              onSendReply={onSendReply}
+              onThreadChanged={() => onThreadChanged?.()}
+              onMarkOtherChannel={onMarkOtherChannel}
+              onMarkStatus={async (st) => {
+                if (st === "referred" && !isReferral) return;
+                await onMark(item, st, stepToastLabel(st, isReferral));
+              }}
+              onDirtyChange={(d) => { dirtyRef.current = d; }}
+            />
+          ) : (
+            <>
           {/* Profile & context info */}
           <section className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-sm">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -433,6 +510,8 @@ export function LinkedInContactDrawer({
               <p className="whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-sm leading-relaxed text-slate-800">{message}</p>
             </section>
           )}
+            </>
+          )}
         </div>
       </aside>
     </div>
@@ -441,25 +520,38 @@ export function LinkedInContactDrawer({
 
 export function EmailContactDrawer({
   item,
+  threadRefreshToken = 0,
   onClose,
   onSetStatus,
   onSendEmail,
   onSendFollowup,
+  onSendReply,
+  onThreadChanged,
+  onMarkOtherChannel,
 }: {
   item: QueueItem;
+  threadRefreshToken?: number;
   onClose: () => void;
   onSetStatus: (ids: string[], status: string, msg: string) => Promise<void>;
   onSendEmail?: () => void;
   onSendFollowup?: () => void;
+  onSendReply?: (target: SendTarget) => void;
+  onThreadChanged?: () => void;
+  onMarkOtherChannel?: (channel: "linkedin" | "email") => Promise<void>;
 }) {
   const alumniLabel = useAlumniLabel();
+  const { owner } = useMe();
   const [busy, setBusy] = useState(false);
   const p = item.primary;
   const isReferral = item.kind === "referral";
   const options = EMAIL_STATUS_OPTIONS.filter((o) => !o.referralOnly || isReferral);
   const currentStatus = p.status || "to_contact";
 
-  const panelRef = useDialogKeys(onClose);
+  const defaultInnerTab: "profile" | "thread" =
+    item.needs_reply || currentStatus === "sent" || currentStatus === "replied" ? "thread" : "profile";
+  const [innerTab, setInnerTab] = useState<"profile" | "thread">(defaultInnerTab);
+  const dirtyRef = useRef(false);
+  const panelRef = useDialogKeys(onClose, dirtyRef);
 
   async function updateStatus(next: string) {
     setBusy(true);
@@ -476,7 +568,7 @@ export function EmailContactDrawer({
       <aside
         ref={panelRef}
         tabIndex={-1}
-        className="workspace-detail animate-slide-in outline-none absolute inset-y-0 right-0 flex w-full max-w-xl flex-col bg-white shadow-2xl sm:inset-y-3 sm:right-3 sm:rounded-2xl sm:border sm:border-slate-200"
+        className="workspace-detail animate-slide-in outline-none absolute inset-y-0 right-0 flex w-full max-w-2xl flex-col bg-white shadow-2xl sm:inset-y-3 sm:right-3 sm:rounded-2xl sm:border sm:border-slate-200"
         data-testid="email-contact-drawer"
       >
         <div className="workspace-detail-header shrink-0 rounded-t-[inherit] border-b border-slate-200 px-4 pt-5 pb-4 sm:px-6">
@@ -535,9 +627,57 @@ export function EmailContactDrawer({
             </label>
             {busy && <Loader2 className="size-4 animate-spin text-indigo-600" aria-label="Updating status" />}
           </div>
+          <div role="tablist" aria-label="Contact sections" className="mt-3 flex flex-wrap gap-1.5 border-t border-slate-100 pt-2.5">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={innerTab === "thread"}
+              data-testid="drawer-tab-thread"
+              onClick={() => setInnerTab("thread")}
+              className={cx(
+                "inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold",
+                innerTab === "thread" ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200",
+              )}
+            >
+              <MessageSquare className="size-3.5" />
+              Conversation &amp; {owner ? "dot" : "AI"}
+              {(item.message_count ?? 0) > 0 && <span className="tabular-nums opacity-80">{item.message_count}</span>}
+              {item.needs_reply && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">Reply</span>}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={innerTab === "profile"}
+              data-testid="drawer-tab-profile"
+              onClick={() => setInnerTab("profile")}
+              className={cx(
+                "inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold",
+                innerTab === "profile" ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200",
+              )}
+            >
+              <UserRound className="size-3.5" />Profile &amp; Jobs
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 scrollbar-thin sm:px-6 sm:py-5">
+          {innerTab === "thread" ? (
+            <OutreachThreadPanel
+              key={item.key}
+              item={item}
+              defaultChannel="email"
+              refreshToken={threadRefreshToken}
+              onSendReply={onSendReply}
+              onThreadChanged={() => onThreadChanged?.()}
+              onMarkOtherChannel={onMarkOtherChannel}
+              onMarkStatus={async (st) => {
+                if (st === "referred" && !isReferral) return;
+                await updateStatus(st);
+              }}
+              onDirtyChange={(d) => { dirtyRef.current = d; }}
+            />
+          ) : (
+            <>
           <section className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-sm">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
               <UserRound className="size-3.5" />Profile info
@@ -631,6 +771,8 @@ export function EmailContactDrawer({
                 <EmailBodyPreview text={p.message} />
               </div>
             </section>
+          )}
+            </>
           )}
         </div>
       </aside>
