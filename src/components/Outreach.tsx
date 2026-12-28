@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { AlertCircle, Check, CheckCircle2, ChevronDown, ExternalLink, Mail, Search, Send, UserRound, UsersRound } from "lucide-react";
-import type { LinkedInItem, QueueItem, QueueState } from "@/lib/outreach";
+import type { LinkedInItem, LinkedInProgress, QueueItem, QueueState } from "@/lib/outreach";
 import { isAppliedStage } from "@/lib/stages";
 import { useAlumniLabel } from "./Me";
 import { Shell } from "./Shell";
@@ -49,6 +49,18 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
     } catch {
       /* keep current queue state if background refresh drops */
     }
+  }
+  function applyLinkedInStatus(contact: LinkedInItem, progress: LinkedInProgress) {
+    const { step } = progress;
+    const closed = step === "replied" || step === "referred" || step === "no_reply";
+    setQ((current) => ({
+      ...current,
+      linkedin: current.linkedin.map((item) => {
+        if (item.primary.linkedin_url !== contact.primary.linkedin_url) return item;
+        const state = closed ? "done" : step === "asked" ? "waiting" : "to_send";
+        return { ...item, state, progress, outcome: closed ? step : undefined, heldBy: undefined, heldUntil: undefined };
+      }),
+    }));
   }
   async function setStatus(ids: string[], status: string, msg: string) {
     const r = await fetch("/api/outreach/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids, status }) }).catch(() => null);
@@ -129,7 +141,7 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
           <Button size="sm" variant={channel === "email" ? "primary" : "ghost"} aria-pressed={channel === "email"} onClick={() => { setChannel("email"); setDrawerKey(null); }}><Mail className="size-4" />Email</Button>
           <Button size="sm" variant={channel === "linkedin" ? "primary" : "ghost"} aria-pressed={channel === "linkedin"} onClick={() => { setChannel("linkedin"); setDrawerKey(null); }}><UsersRound className="size-4" />LinkedIn</Button>
         </div>
-        {channel === "linkedin" ? <LinkedInOutreach items={q.linkedin} reload={reload} /> : <section aria-label="Email outreach" className="space-y-4">
+        {channel === "linkedin" ? <LinkedInOutreach items={q.linkedin} reload={reload} onStatusSaved={applyLinkedInStatus} /> : <section aria-label="Email outreach" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div role="tablist" aria-label="Email queue" className="flex min-w-0 gap-1 overflow-x-auto scrollbar-thin">
             {TABS.map(([k, l]) => (

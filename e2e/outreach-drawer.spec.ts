@@ -24,7 +24,7 @@ test("D1 LinkedIn Outreach side drawer opens on person click, shows profile & dr
   await expect(drawer).toContainText("Software Engineer");
   await expect(drawer).toContainText("Vaiticka");
   await expect(drawer).toContainText("Personalised on: LPU alumni");
-  await expect(drawer.getByRole("link", { name: "Open LinkedIn" })).toHaveAttribute("href", /linkedin\.com\/in\/ref-one$/);
+  await expect(drawer.getByRole("link", { name: "Open LinkedIn" })).toHaveAttribute("href", /linkedin\.com\/in\/ref-one\/$/);
   await expect(drawer.getByTestId("linkedin-drawer-note")).toContainText("Hi Ref One!");
   await expect(drawer.getByTestId("linkedin-drawer-message")).toContainText("fellow LPU grad here");
 

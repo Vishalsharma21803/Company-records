@@ -81,8 +81,9 @@ function linkedInSlug(url: string | null) {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== "https:" || !/(^|\.)linkedin\.com$/i.test(parsed.hostname)) return null;
-    const slug = parsed.pathname.match(/^\/in\/([^/]+)\/?$/i)?.[1];
-    return slug ? decodeURIComponent(slug).toLowerCase() : null;
+    const part = parsed.pathname.match(/^\/in\/([^/]+)\/?$/i)?.[1];
+    const slug = part ? decodeURIComponent(part).toLowerCase() : null;
+    return slug && /^[\p{L}\p{N}\p{M}_-]+$/u.test(slug) ? slug : null;
   } catch { return null; }
 }
 
@@ -138,7 +139,7 @@ export function buildQueue(rows: QueueRow[], today = istToday(), inProgress = ne
 
 export const LINKEDIN_STEPS = ["new", "invited", "connected", "asked", "replied", "referred", "no_reply"] as const;
 export type LinkedInStep = (typeof LINKEDIN_STEPS)[number];
-type LinkedInProgress = { step: LinkedInStep; changed_at: string; connected_at?: string; followup_at?: string };
+export type LinkedInProgress = { step: LinkedInStep; changed_at: string; connected_at?: string; followup_at?: string };
 export type LinkedInItem = QueueItem & { progress: LinkedInProgress };
 const LINKEDIN_PREFIX = "outreach_linkedin:";
 
@@ -155,10 +156,11 @@ export function buildLinkedInQueue(rows: QueueRow[], saved: Map<string, LinkedIn
   const contacts = rows.filter((row) => linkedInSlug(row.linkedin_url)).map((row) => {
     const slug = linkedInSlug(row.linkedin_url)!;
     const progress = saved.get(slug) ?? priorLinkedIn(row);
+    const linkedin_url = `https://www.linkedin.com/in/${encodeURIComponent(slug)}/`;
     if (progress.step === "invited" || progress.step === "connected") active.add(personKey(row));
     const status = progress.step === "asked" ? "sent" :
       progress.step === "replied" || progress.step === "referred" || progress.step === "no_reply" ? progress.step : "to_contact";
-    return { ...row, status, followup_at: progress.followup_at ?? null, followup_email_at: null };
+    return { ...row, linkedin_url, status, followup_at: progress.followup_at ?? null, followup_email_at: null };
   });
   return buildQueue(contacts, today, active).map((item) => ({
     ...item, progress: saved.get(linkedInSlug(item.primary.linkedin_url)!) ?? priorLinkedIn(item.primary),
@@ -169,7 +171,7 @@ export async function setLinkedInProgress(id: string, step: LinkedInStep) {
   const [contact] = await sql`select r.linkedin_url, r.kind from referrals r join jobs j on j.id = r.job_id
     where r.id = ${id} and not j.archived`;
   const slug = linkedInSlug(contact?.linkedin_url as string | null);
-  if (!slug || (step === "referred" && contact.kind !== "referral")) return false;
+  if (!slug || (step === "referred" && contact.kind !== "referral")) return null;
   const now = new Date().toISOString();
   const value: LinkedInProgress = {
     step, changed_at: now,
@@ -177,13 +179,13 @@ export async function setLinkedInProgress(id: string, step: LinkedInStep) {
     ...(step === "asked" ? { connected_at: now, followup_at: followUpDate() } : {}),
   };
   const key = LINKEDIN_PREFIX + slug;
-  await sql`insert into app_settings(key,value) values (${key}, ${sql.json(value)})
+  const [saved] = await sql`insert into app_settings(key,value) values (${key}, ${sql.json(value)})
     on conflict (key) do update set value =
       case when ${step} in ('new','invited') then excluded.value
       when ${step} = 'asked' and app_settings.value ? 'connected_at' then (app_settings.value - 'followup_at') || (excluded.value - 'connected_at')
       else (app_settings.value - 'followup_at') || excluded.value end,
-      updated_at = now()`;
-  return true;
+      updated_at = now() returning value`;
+  return saved.value as LinkedInProgress;
 }
 
 /** Resolve the same PDF filename without detoasting the binary PDF column (used for Outreach list rendering). */

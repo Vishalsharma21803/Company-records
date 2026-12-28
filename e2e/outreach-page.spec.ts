@@ -15,7 +15,7 @@ test("P1 Email and LinkedIn use separate queues, referral-first with up to two a
   try {
     const [{ job_id }] = await sql`select job_id from referrals where name = 'Ref One'`;
     const [inserted] = await sql`insert into referrals(job_id, kind, name, title, linkedin_url, linkedin_message, connect_note, hook, created_at)
-      values (${job_id}, 'referral', 'Ref Three', 'Software Engineer', 'https://www.linkedin.com/in/ref-three', 'Hi Ref Three, would you refer me?', 'Hi Ref Three!', 'works with Node', now()) returning id`;
+      values (${job_id}, 'referral', 'Ref Three', 'Software Engineer', 'https://linkedin.com/in/ref-three?trk=example', 'Hi Ref Three, would you refer me?', 'Hi Ref Three!', 'works with Node', now()) returning id`;
     refThreeId = String(inserted.id);
 
     await login(page);
@@ -30,20 +30,41 @@ test("P1 Email and LinkedIn use separate queues, referral-first with up to two a
     // Up to 2 active referrals per company appear directly in To connect, and referrals rank above hiring contacts.
     await expect(linkedIn(page, "Ref One")).toHaveAttribute("data-step", "new");
     await expect(linkedIn(page, "Ref Two")).toHaveAttribute("data-step", "new");
-    await expect(linkedIn(page, "Ref One").getByRole("link", { name: "Open LinkedIn profile" })).toHaveAttribute("href", /linkedin\.com\/in\/ref-one$/);
+    await expect(linkedIn(page, "Ref One").getByRole("link", { name: "Open LinkedIn profile" })).toHaveAttribute("href", /linkedin\.com\/in\/ref-one\/$/);
     await expect(linkedIn(page, "Ref Three")).toHaveCount(0);
     const names = await page.getByTestId("linkedin-contact").allTextContents();
     expect(names.findIndex((t) => t.includes("Ref One"))).toBeLessThan(names.findIndex((t) => t.includes("Ben Verified")));
     expect(names.findIndex((t) => t.includes("Ref Two"))).toBeLessThan(names.findIndex((t) => t.includes("Ben Verified")));
     await page.getByRole("tab", { name: /Backup referrals/ }).click();
     await expect(linkedIn(page, "Ref Three")).toContainText("Suggested first contact: Ref One");
-    await expect(linkedIn(page, "Ref Three").getByRole("link", { name: "Open LinkedIn profile" })).toBeVisible();
+    const backup = linkedIn(page, "Ref Three");
+    await expect(backup.getByRole("link", { name: "Open LinkedIn profile" })).toHaveAttribute("href", "https://www.linkedin.com/in/ref-three/");
+    await expect(backup.getByRole("link", { name: "Open LinkedIn profile" })).toHaveAttribute("target", "_blank");
     await expect(linkedIn(page, "Ref Three").getByRole("button", { name: "Copy connection note" })).toBeVisible();
     await linkedIn(page, "Ref Three").getByRole("button", { name: "Copy connection note" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Connection note copied" })).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Hi Ref Three!");
     await expect(linkedIn(page, "Ref Three")).toHaveAttribute("data-step", "new");
     await expect(linkedIn(page, "Ref Three").getByRole("button", { name: "Mark request sent" })).toBeVisible();
+    await backup.getByRole("button", { name: "Ref Three" }).click();
+    const drawer = page.getByTestId("linkedin-contact-drawer");
+    await expect(drawer.getByRole("link", { name: "Open LinkedIn", exact: true })).toHaveAttribute("href", "https://www.linkedin.com/in/ref-three/");
+    await page.route("**/api/outreach", (route) => route.abort());
+    await drawer.getByRole("button", { name: "Mark request sent" }).click();
+    await expect(drawer.getByLabel("LinkedIn status")).toHaveValue("invited");
+    await expect(page.getByRole("tab", { name: /Backup referrals/ })).toHaveAttribute("aria-selected", "true");
+    await expect(backup).toHaveCount(0);
+    await drawer.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("tab", { name: /Requests sent/ }).click();
+    await expect(backup).toHaveAttribute("data-step", "invited");
+    await page.unroute("**/api/outreach");
+    await page.reload();
+    await page.getByRole("button", { name: "LinkedIn", exact: true }).click();
+    await page.getByRole("tab", { name: /Requests sent/ }).click();
+    await expect(backup).toHaveAttribute("data-step", "invited");
+    await sql`delete from app_settings where key = 'outreach_linkedin:ref-three'`;
+    await page.reload();
+    await page.getByRole("button", { name: "LinkedIn", exact: true }).click();
     await page.getByRole("button", { name: "Hiring contacts", exact: true }).click();
     await expect(linkedIn(page, "Asha Catchall")).toBeVisible();
     await expect(linkedIn(page, "Ref One")).toHaveCount(0);
@@ -55,6 +76,7 @@ test("P1 Email and LinkedIn use separate queues, referral-first with up to two a
     await expect(page.getByRole("button", { name: "LinkedIn", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   } finally {
+    await sql`delete from app_settings where key = 'outreach_linkedin:ref-three'`;
     if (refThreeId) await sql`delete from referrals where id = ${refThreeId}`;
     await sql.end();
   }
