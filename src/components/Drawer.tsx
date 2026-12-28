@@ -377,6 +377,11 @@ function ContactCard({ job, r, onPatchReferral }: { job: JobRow; r: Contact; onP
         {r.linkedin_url && <a href={r.linkedin_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-[#0a66c2] hover:underline">LinkedIn profile<ExternalLink className="size-3" /></a>}
         {!editing && <Button size="sm" variant="ghost" data-testid="edit-messages" onClick={() => { setDraft({ linkedin_message: li ?? "", connect_note: r.connect_note ?? "", message: emailBody ?? "", subject }); setEditing(true); }}><Pencil className="size-3.5" />Edit messages</Button>}
         {r.status === "to_contact" && <Button size="sm" data-testid="mark-sent" onClick={() => onPatchReferral(job.id, r.id, { status: "sent" }, "Marked sent · follow-up in 5 business days")}>Mark sent</Button>}
+        {(r.status === "sent" || r.status === "replied") && (
+          <Link href={`/outreach?contact=${encodeURIComponent(r.id)}`} data-testid="open-thread-link" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-700 ring-1 ring-indigo-200 bg-white hover:bg-indigo-50">
+            <Mail className="size-3" />Open thread
+          </Link>
+        )}
         {r.sent_at && <span className="text-xs text-slate-400">sent {fmtDate(r.sent_at)}</span>}
         {r.followup_at && r.status === "sent" && <span className="text-xs font-medium text-indigo-700" data-testid="followup-date">Follow up {fmtDate(r.followup_at)}</span>}
       </div>

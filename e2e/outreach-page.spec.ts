@@ -114,7 +114,7 @@ test("P3 server refuses unconfirmed, risky, duplicate and referral sends", async
     // self-contained: Ben's first email exists whether or not P2 ran first
     await sql`insert into outreach_emails(referral_id, job_id, kind, mode, status, to_addr, subject, body, sent_at)
       select id, job_id, 'first', 'capture', 'sent', email, 's', 'b', now() from referrals where name = 'Ben Verified'
-      on conflict (referral_id, kind) where status in ('sending','sent') do nothing`;
+      on conflict (referral_id, kind) where status in ('sending','sent') and kind in ('first','followup') do nothing`;
     const post = (data: object) => page.request.post("/api/outreach/send", { data });
     const base = { kind: "first", subject: "Hello", body: "Hi" };
     expect((await post({ ...base, referral_id: ids["Ben Verified"] })).status()).toBe(400);                      // no confirm
@@ -183,9 +183,11 @@ test("P5 LinkedIn invitation, acceptance, referral ask and response persist, sta
   await expect(linkedIn(page, "Ref One")).toContainText("follow up");
   await linkedIn(page, "Ref One").getByRole("button", { name: "Mark replied" }).click();
   await expect(tabs.getByRole("tab", { name: /Waiting for reply/ })).toHaveAttribute("aria-selected", "true");
-  await tabs.getByRole("tab", { name: /Replied \/ closed/ }).click();
+  await tabs.getByRole("tab", { name: /^Replied \d/ }).click();
   await expect(linkedIn(page, "Ref One")).toHaveAttribute("data-step", "replied");
   await linkedIn(page, "Ref One").getByRole("button", { name: "Mark referred" }).click();
+  await expect(tabs.getByRole("tab", { name: /^Replied \d/ })).toHaveAttribute("aria-selected", "true");
+  await tabs.getByRole("tab", { name: /Referred \/ closed/ }).click();
   await expect(linkedIn(page, "Ref One")).toHaveAttribute("data-step", "referred");
   await tabs.getByRole("tab", { name: /Requests sent/ }).click();
   await expect(linkedIn(page, "Ref Two")).toBeVisible();

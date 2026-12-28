@@ -22,7 +22,7 @@ const platform = base === "public" ? "platform" : `${base}_platform`;
 const prefix = base === "public" ? "u_" : `${base}_u_`;
 export const workspaceDdl = () => [
   read("db/schema.sql").replace("create extension if not exists pgcrypto;", ""),
-  ...["010_discovery_v4", "011_outreach_messages", "012_outreach_emails", "013_platform_features"].map((f) => read(`db/migrations/${f}.sql`)),
+  ...["010_discovery_v4", "011_outreach_messages", "012_outreach_emails", "013_platform_features", "014_outreach_threads"].map((f) => read(`db/migrations/${f}.sql`)),
   // A new user has one Treg key of their own, not the owner's two.
   "alter table treg_spend drop constraint if exists treg_spend_account_check;\nalter table treg_spend add constraint treg_spend_account_check check (account in ('company','personal','own'));",
 ].join("\n");
