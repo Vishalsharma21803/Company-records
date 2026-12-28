@@ -35,16 +35,47 @@ export function SendEmailDialog({ target, mode: initialMode, sentToday, cap, onC
   const stageLabel = target.job_stage ? (STAGE_LABEL[target.job_stage] ?? target.job_stage) : "";
   const capped = sentToday >= cap;
   const canSend = !busy && !capped && !!target.attachment && subject.trim() && body.trim() && (!needsRisky || risky) && (applied || sendBeforeApply);
+  async function wasDeliveredOnServer(): Promise<{ sent_today: number } | null> {
+    try {
+      const check = await fetch("/api/outreach", { cache: "no-store" });
+      if (!check.ok) return null;
+      const q = (await check.json()) as { sent_today?: number; items?: { ids?: string[]; primary?: { first_email_at?: string | null; followup_email_at?: string | null } }[] };
+      const match = q.items?.find((it) => it.ids?.includes(target.referral_id));
+      const delivered = target.kind === "followup" ? !!match?.primary?.followup_email_at : !!match?.primary?.first_email_at;
+      return delivered ? { sent_today: q.sent_today ?? sentToday + 1 } : null;
+    } catch {
+      return null;
+    }
+  }
   async function send() {
     if (!canSend) return;
     setBusy(true); setErr("");
-    const r = await fetch("/api/outreach/send", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ referral_id: target.referral_id, kind: target.kind, subject, body, confirm: true, expected_mode: mode, confirm_risky: needsRisky ? risky : undefined }) });
-    const d = await r.json().catch(() => ({}));
-    setBusy(false);
-    if (!r.ok) { setErr(d.error || "Couldn't send"); return; }
-    toast(d.mode === "live" ? `Email sent to ${target.name}` : `Test mode: email recorded, not sent`);
-    onSent(d); onClose();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 45_000);
+    try {
+      const r = await fetch("/api/outreach/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify({ referral_id: target.referral_id, kind: target.kind, subject, body, confirm: true, expected_mode: mode, confirm_risky: needsRisky ? risky : undefined }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { setErr(d.error || `Couldn't send (HTTP ${r.status})`); return; }
+      toast(d.mode === "live" ? `Email sent to ${target.name}` : `Test mode: email recorded, not sent`);
+      onSent(d); onClose();
+    } catch (e) {
+      const delivered = await wasDeliveredOnServer();
+      if (delivered) {
+        toast(mode === "live" ? `Email sent to ${target.name} (confirmed after connection drop)` : `Test mode: email recorded, not sent`);
+        onSent(delivered); onClose();
+        return;
+      }
+      const msg = e instanceof Error && e.name === "AbortError" ? "Request timed out after 45s" : (e instanceof Error ? e.message : "Network error");
+      setErr(`Connection error (${msg}). Nothing was sent — safe to retry.`);
+    } finally {
+      clearTimeout(timer);
+      setBusy(false);
+    }
   }
   return (
     <Modal title={target.kind === "followup" ? "Send follow-up email?" : "Send this email?"} onClose={onClose}>

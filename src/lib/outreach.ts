@@ -247,13 +247,12 @@ export async function queueRows(): Promise<QueueRow[]> {
 }
 
 export async function getOutreachPageData() {
-  const [rows, settingRows, sentRows] = await Promise.all([
-    queueRows(),
-    sql`select key, value from app_settings where key in ('outreach', 'gmail_account', 'profile') or starts_with(key, ${LINKEDIN_PREFIX})`,
-    sql`select mode, count(*)::int as n from outreach_emails where status in ('sending','sent')
+  // Sequential queries: parallel queries through the Supabase transaction pooler can stall.
+  const rows = await queueRows();
+  const settingRows = await sql`select key, value from app_settings where key in ('outreach', 'gmail_account', 'profile') or starts_with(key, ${LINKEDIN_PREFIX})`;
+  const sentRows = await sql`select mode, count(*)::int as n from outreach_emails where status in ('sending','sent')
         and (created_at at time zone 'Asia/Kolkata')::date = (now() at time zone 'Asia/Kolkata')::date
-        group by mode`,
-  ]);
+        group by mode`;
   const settingsMap = new Map(settingRows.map((row) => [String(row.key), row.value]));
   const on = (settingsMap.get("outreach") as { live?: boolean } | undefined)?.live === true;
   const account = resolveMailAccount(settingsMap.get("gmail_account"));
@@ -295,7 +294,14 @@ async function gmailTransport(m: MailAccount): Promise<Transport> {
   const nodemailer = (await import("nodemailer")).default;
   const t = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true,
     auth: { user: m.address, pass: m.password }, connectionTimeout: 15000, socketTimeout: 30000 });
-  return async (msg) => { const info = await t.sendMail(msg); return { messageId: String(info.messageId) }; };
+  return async (msg) => {
+    try {
+      const info = await t.sendMail(msg);
+      return { messageId: String(info.messageId) };
+    } finally {
+      t.close();
+    }
+  };
 }
 
 export async function sendOutreachEmail(input: { referral_id: string; kind: "first" | "followup"; subject: string; body: string; confirm: boolean; confirm_risky?: boolean; expected_mode?: SendMode },

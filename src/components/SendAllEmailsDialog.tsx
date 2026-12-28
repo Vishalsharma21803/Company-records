@@ -107,10 +107,13 @@ export function SendAllEmailsDialog({
       }
       setResults((prev) => ({ ...prev, [t.referral_id]: { state: "sending" } }));
       const needsRisky = !["verified", "published"].includes(String(t.email_status));
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 45_000);
       try {
         const r = await fetch("/api/outreach/send", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: ctrl.signal,
           body: JSON.stringify({
             referral_id: t.referral_id,
             kind: t.kind,
@@ -124,7 +127,7 @@ export function SendAllEmailsDialog({
         const d = await r.json().catch(() => ({}));
         if (!r.ok) {
           failed++;
-          const errMsg = d.error || "Couldn't send";
+          const errMsg = d.error || `Couldn't send (HTTP ${r.status})`;
           setResults((prev) => ({ ...prev, [t.referral_id]: { state: "failed", error: errMsg } }));
           if (RUN_WIDE_STOP_CODES.has(String(d.code))) {
             setStopError(errMsg);
@@ -134,9 +137,28 @@ export function SendAllEmailsDialog({
           sent++;
           setResults((prev) => ({ ...prev, [t.referral_id]: { state: "sent" } }));
         }
-      } catch {
-        failed++;
-        setResults((prev) => ({ ...prev, [t.referral_id]: { state: "failed", error: "Network error" } }));
+      } catch (e) {
+        let confirmedSent = false;
+        try {
+          const check = await fetch("/api/outreach", { cache: "no-store" });
+          if (check.ok) {
+            const q = (await check.json()) as { items?: { ids?: string[]; primary?: { first_email_at?: string | null; followup_email_at?: string | null } }[] };
+            const match = q.items?.find((it) => it.ids?.includes(t.referral_id));
+            confirmedSent = t.kind === "followup" ? !!match?.primary?.followup_email_at : !!match?.primary?.first_email_at;
+          }
+        } catch {
+          /* ignore */
+        }
+        if (confirmedSent) {
+          sent++;
+          setResults((prev) => ({ ...prev, [t.referral_id]: { state: "sent" } }));
+        } else {
+          failed++;
+          const msg = e instanceof Error && e.name === "AbortError" ? "Timed out (45s)" : (e instanceof Error ? e.message : "Network error");
+          setResults((prev) => ({ ...prev, [t.referral_id]: { state: "failed", error: `Connection error (${msg}) — not sent` } }));
+        }
+      } finally {
+        clearTimeout(timer);
       }
       setProgress({ done: idx + 1, total: batch.length, sent, failed });
     }

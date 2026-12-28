@@ -21,19 +21,20 @@ function safeHttpUrl(raw: string): string | null {
 
 /** Parse plain text containing optional Markdown [Label](https://...) links into safe segments. */
 export function parseEmailSegments(text: string): EmailSegment[] {
+  const src = typeof text === "string" ? text : "";
   const out: EmailSegment[] = [];
   let last = 0;
-  for (const m of text.matchAll(MD_LINK_RE)) {
+  for (const m of src.matchAll(MD_LINK_RE)) {
     const start = m.index ?? 0;
     const raw = m[0];
     const label = m[1].trim();
     const href = safeHttpUrl(m[2]);
     if (!label || !href) continue;
-    if (start > last) out.push({ type: "text", value: text.slice(last, start) });
+    if (start > last) out.push({ type: "text", value: src.slice(last, start) });
     out.push({ type: "link", label, href });
     last = start + raw.length;
   }
-  if (last < text.length) out.push({ type: "text", value: text.slice(last) });
+  if (last < src.length) out.push({ type: "text", value: src.slice(last) });
   return out;
 }
 

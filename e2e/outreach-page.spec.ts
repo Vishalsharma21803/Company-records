@@ -522,6 +522,14 @@ test("P13 Clickable email links render in Outreach preview, Send dialog, HTML pa
     await expect(dlgPreview).toBeVisible();
     await expect(dlgPreview.getByRole("link", { name: "Portfolio" })).toHaveAttribute("href", "https://portfolio-vishal-six.vercel.app/");
     await expect(dlgPreview.getByRole("link", { name: "Job post" })).toHaveAttribute("href", "https://jobs.example/click-role");
+
+    // Verify network drop on SendEmailDialog never gets stuck spinning: clears busy state and shows safe-to-retry error.
+    await page.route("**/api/outreach/send", (route) => route.abort("failed"));
+    await dlg.getByTestId("send-now").click();
+    await expect(dlg.getByTestId("send-error")).toContainText("Connection error");
+    await expect(dlg.getByTestId("send-now")).toBeEnabled();
+    await page.unroute("**/api/outreach/send");
+
     await dlg.getByRole("button", { name: "Cancel" }).click();
   } finally {
     if (createdJobId) {
