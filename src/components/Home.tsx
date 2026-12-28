@@ -1,9 +1,10 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlarmClock, Archive, CalendarDays, CheckCircle2, Inbox, Search, ShieldAlert, UserRound } from "lucide-react";
+import { AlarmClock, Archive, CalendarDays, CheckCircle2, FileText, Inbox, Search, ShieldAlert, UserRound } from "lucide-react";
 import { STAGES, TERMINAL_STAGES } from "@/lib/stages";
 import { byFit, byReadyFit } from "@/lib/fit";
+import { isOriginalResume, isTailoredResume } from "@/lib/resume-kind";
 import { AddJobModal } from "./AddJobModal";
 import { ApplyStats } from "./ApplyStats";
 import { StatStrip } from "./StatStrip";
@@ -33,6 +34,7 @@ export function Home({ initial, unmatched, slackThread }: { initial: JobRow[]; u
   const [view, setView] = useState<string>("active");
   const [q, setQ] = useState("");
   const [platform, setPlatform] = useState("");
+  const [cvFilter, setCvFilter] = useState<"all" | "tailored" | "original">("all");
   const [verifyDay, setVerifyDay] = useState("all");
   const [sort, setSort] = useState("best");
   const [page, setPage] = useState(1);
@@ -48,9 +50,15 @@ export function Home({ initial, unmatched, slackThread }: { initial: JobRow[]; u
   const live = jobs.filter((j) => !j.archived);
   const due = live.filter((j) => j.follow_up_at && j.follow_up_at <= today && !TERMINAL_STAGES.includes(j.stage as never));
   const toVerify = useMemo(() => jobs.filter((j) => !j.archived && j.stage === "verify"), [jobs]);
+  const readyJobs = useMemo(() => jobs.filter((j) => !j.archived && j.stage === "ready"), [jobs]);
   const toContact = live.filter((j) => ["tailoring", "ready", "saved"].includes(j.stage) && j.referrals.some((r) => r.status === "to_contact"));
 
   const verifyDays = useMemo(() => scrapedDayOptions(toVerify), [toVerify]);
+  const readyCvCounts = useMemo(() => ({
+    all: readyJobs.length,
+    tailored: readyJobs.filter(isTailoredResume).length,
+    original: readyJobs.filter(isOriginalResume).length,
+  }), [readyJobs]);
 
 
   const platforms = useMemo(() => [...new Set(jobs.map((j) => j.platform))].sort(), [jobs]);
@@ -72,6 +80,9 @@ export function Home({ initial, unmatched, slackThread }: { initial: JobRow[]; u
     if (!showArchived && view === "verify" && verifyDay !== "all") {
       r = r.filter((j) => dateKeyIST(j.created_at) === verifyDay);
     }
+    if (!showArchived && view === "ready" && cvFilter !== "all") {
+      r = r.filter((j) => (cvFilter === "tailored" ? isTailoredResume(j) : isOriginalResume(j)));
+    }
     if (platform) r = r.filter((j) => j.platform === platform);
     if (s) r = r.filter((j) => `${j.company} ${j.title} ${j.location ?? ""} ${j.notes ?? ""}`.toLowerCase().includes(s));
     const order = STAGES.map((x) => x.key) as string[];
@@ -84,12 +95,12 @@ export function Home({ initial, unmatched, slackThread }: { initial: JobRow[]; u
       updated: (a, b) => b.updated_at.localeCompare(a.updated_at),
     };
     return [...r].sort(by[sort]);
-  }, [jobs, view, q, platform, verifyDay, sort, showArchived, due]);
+  }, [jobs, view, q, platform, cvFilter, verifyDay, sort, showArchived, due]);
 
   const PAGE = 25;
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE));
-  useEffect(() => { setPage(1); }, [view, q, platform, verifyDay, sort, showArchived]);
-  useEffect(() => { if (view !== "verify") setVerifyDay("all"); }, [view]);
+  useEffect(() => { setPage(1); }, [view, q, platform, cvFilter, verifyDay, sort, showArchived]);
+  useEffect(() => { if (view !== "verify") setVerifyDay("all"); if (view !== "ready") setCvFilter("all"); }, [view]);
   const cur = Math.min(page, pages);
   const shown = filtered.slice((cur - 1) * PAGE, cur * PAGE);
   const counts = (k: string) => live.filter((j) => {
@@ -179,8 +190,32 @@ export function Home({ initial, unmatched, slackThread }: { initial: JobRow[]; u
         </div>
       </section>
 
-      {!showArchived && view === "ready" && filtered.length > 0 && (
-        <p className="mb-3 inline-flex items-center gap-1.5 text-sm text-emerald-700"><CheckCircle2 className="size-4" />These have a resume ready. Hit Apply, then set the stage to Applied.</p>
+      {!showArchived && view === "ready" && (
+        <div className="mb-3 space-y-2">
+          {readyJobs.length > 0 && (
+            <p className="inline-flex items-center gap-1.5 text-sm text-emerald-700"><CheckCircle2 className="size-4" />These have a resume ready. Hit Apply, then set the stage to Applied.</p>
+          )}
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter Ready to apply by resume type" data-testid="ready-cv-filter">
+            <span className="inline-flex items-center gap-1 mr-1 text-xs font-medium text-slate-500"><FileText className="size-3.5" />Resume:</span>
+            {([
+              { key: "all", label: "All CVs", count: readyCvCounts.all },
+              { key: "tailored", label: "Tailored", count: readyCvCounts.tailored },
+              { key: "original", label: "Original", count: readyCvCounts.original },
+            ] as const).map((opt) => {
+              const active = cvFilter === opt.key;
+              return (
+                <button key={opt.key} type="button" aria-pressed={active} data-testid={`ready-cv-${opt.key}`}
+                  onClick={() => setCvFilter(opt.key)}
+                  className={cx("inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition",
+                    active ? "bg-indigo-600 text-white shadow-sm"
+                      : "bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-indigo-50")}>
+                  <span>{opt.label}</span>
+                  <span className={cx("tabular-nums", active ? "text-indigo-100" : "text-slate-400")}>{opt.count}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       )}
       {!showArchived && view === "verify" && (
         <div className="mb-3 space-y-2">

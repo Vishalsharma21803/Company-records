@@ -16,7 +16,8 @@ import { Button, cx, fmtDate, inputCls, useToast } from "./ui-extra";
 type Queue = { items: QueueItem[]; linkedin: LinkedInItem[]; mode: "live" | "capture"; live_switch: boolean; live_blocker: string | null; cap: number; sent_today: number; today: string; counts: Record<QueueState, number> };
 const TABS: [QueueState | "send", string][] = [["send", "To send"], ["followup", "Follow-up due"], ["waiting", "Waiting for reply"], ["done", "Replied / closed"]];
 const KIND: Record<string, string> = { recruiter: "Recruiter", hiring_manager: "Hiring manager", post_author: "Post author", referral: "Referral" };
-const STAGE: Record<string, string> = { ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening", interview: "Interview", blocked: "Couldn't apply", rejected: "Rejected", ghosted: "Ghosted" };
+const STAGE: Record<string, string> = { ready: "Ready", tailoring: "Tailoring", applied: "Applied", screening: "Screening", interview: "Interview", rejected: "Rejected", ghosted: "Ghosted" };
+const STAGE_FILTER_KEYS = ["ready", "tailoring", "applied", "screening", "interview"] as const;
 const OUTCOME: Record<string, string> = { replied: "Replied", referred: "Referred", no_reply: "No reply" };
 
 function followupBody(it: QueueItem, resumeLink: string, sender: string) {
@@ -149,7 +150,7 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
             <option value="all">All stages</option>
             <option value="applied_any">Applied only</option>
             <option value="not_applied">Not applied yet</option>
-            {Object.entries(STAGE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            {STAGE_FILTER_KEYS.map((k) => <option key={k} value={k}>{STAGE[k]}</option>)}
           </select>
           <PrioritySelect value={prio} onChange={setPrio} />
         </div>

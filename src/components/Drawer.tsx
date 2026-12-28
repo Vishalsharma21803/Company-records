@@ -1,8 +1,10 @@
 "use client";
+import Link from "next/link";
 import { useAlumniLabel, useMe } from "./Me";
 import { useEffect, useState } from "react";
 import { Archive, ArchiveRestore, ArrowUpRight, Copy, ExternalLink, FileDown, Loader2, Mail, Pencil, Plus, Upload, X } from "lucide-react";
 import { STAGES, verifyReasons } from "@/lib/stages";
+import { isTailoredResume } from "@/lib/resume-kind";
 import type { JobRow } from "./useJobs";
 import { MatchEvidenceCard } from "./Evidence";
 import { Button, copyText, cx, fmtDate, fmtDateTime, inputCls, MatchPill, PlatformBadge, StageBadge, stageSelectCls, useToast } from "./ui-extra";
@@ -96,7 +98,7 @@ export function Drawer({ job, onClose, onPatch, onPatchReferral, reload }: {
         <div className="flex-1 overflow-y-auto px-6 py-5 scrollbar-thin">
           {tab === "Overview" && (() => {
             const curResume = job.resumes[0];
-            const isTailored = Boolean(curResume && (/tailor/i.test(curResume.label) || (curResume.filename && curResume.filename !== "vishal_sharma_resume.pdf" && !/^(base|original)/i.test(curResume.label))));
+            const isTailored = isTailoredResume(job);
             return (
             <div className="space-y-5">
               <div data-testid="drawer-resume-banner"
@@ -179,7 +181,7 @@ export function Drawer({ job, onClose, onPatch, onPatchReferral, reload }: {
                   {m.summary ? <p className="mt-1 text-sm text-slate-700">{m.summary}{m.due_text ? <span className="font-medium"> · Due {m.due_text}</span> : null}</p>
                     : m.snippet && <p className="mt-1 text-sm text-slate-600">{m.snippet}</p>}
                   <div className="mt-2 flex flex-wrap gap-2">
-                    <a href={`/inbox?id=${m.id}`} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium hover:bg-slate-50">Read full email</a>
+                    <Link href={`/inbox?id=${m.id}`} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium hover:bg-slate-50">Read full email</Link>
                     {m.action_link && <a href={m.action_link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium hover:bg-slate-50">Open link</a>}
                     {action && <Button size="sm" onClick={async () => {
                       await fetch(`/api/emails/${m.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ done: true }) });
@@ -366,7 +368,7 @@ function ContactCard({ job, r, onPatchReferral }: { job: JobRow; r: Contact; onP
         {emailBody && (
           <MessageBlock label="Email" meta={<span><span className="font-semibold">Subject:</span> {subject}</span>} text={emailBody} testid="contact-message">
             <Button size="sm" variant={li ? "secondary" : "primary"} data-testid="copy-message" onClick={() => copy(`Subject: ${subject}\n\n${emailBody}`, "Draft copied")}><Copy className="size-3.5" />Copy email</Button>
-            {r.status === "to_contact" && <a href="/outreach" data-testid="send-from-outreach" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-700 ring-1 ring-indigo-200 bg-white hover:bg-indigo-50"><Mail className="size-3.5" />Send from Outreach</a>}
+            {r.status === "to_contact" && <Link href="/outreach" data-testid="send-from-outreach" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-700 ring-1 ring-indigo-200 bg-white hover:bg-indigo-50"><Mail className="size-3.5" />Send from Outreach</Link>}
             {mailto && <a href={mailto} data-testid="mailto" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium ring-1 ring-slate-200 bg-white hover:bg-slate-50"><Mail className="size-3.5" />Open in mail app</a>}
           </MessageBlock>
         )}
@@ -405,18 +407,18 @@ function OutreachTab({ job, onPatchReferral, reload }: { job: JobRow; onPatchRef
         {!adding && <Button size="sm" onClick={() => setAdding(true)}><Plus className="size-3.5" />Add contact</Button>}
       </div>
       <p className="text-xs text-slate-600" data-testid="outreach-rules">
-        Email the hiring contact after applying, ask one referral at a time, and follow up once after five business days. Messages are drafts: read them before sending.
+        Ask up to two referrals per company first, email the hiring contact after applying, and follow up once after five business days. Messages are drafts: read them before sending.
       </p>
       {st?.checked_at && <p className="text-[11px] text-slate-500" data-testid="outreach-checked">dot searched for contacts {fmtDate(st.checked_at)}.</p>}
-      <section className="space-y-2">
-        <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-800">Hiring contacts <span className="rounded-md bg-slate-100 px-1.5 text-xs font-medium tabular-nums text-slate-600">{hiring.length}</span></h3>
-        {!hiring.length && <Empty icon={<Mail className="size-5" />}>{st?.hiring_note ? <>No hiring contact yet. <span data-testid="hiring-note">{st.hiring_note}</span></> : "No recruiter or hiring manager found yet. dot looks one up once the job is a verified fit."}</Empty>}
-        {hiring.map((r) => <ContactCard key={r.id} job={job} r={r} onPatchReferral={onPatchReferral} />)}
-      </section>
       <section className="space-y-2">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-800">Referrals <span className="rounded-md bg-slate-100 px-1.5 text-xs font-medium tabular-nums text-slate-600">{referrals.length}</span></h3>
         {!referrals.length && !adding && <Empty icon={<Plus className="size-5" />}>No referral contacts yet. {st?.referral_note ? <span data-testid="referral-note">{st.referral_note}</span> : <>Ask dot to find people at {job.company}, or add one yourself.</>}</Empty>}
         {referrals.map((r) => <ContactCard key={r.id} job={job} r={r} onPatchReferral={onPatchReferral} />)}
+      </section>
+      <section className="space-y-2">
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-800">Hiring contacts <span className="rounded-md bg-slate-100 px-1.5 text-xs font-medium tabular-nums text-slate-600">{hiring.length}</span></h3>
+        {!hiring.length && <Empty icon={<Mail className="size-5" />}>{st?.hiring_note ? <>No hiring contact yet. <span data-testid="hiring-note">{st.hiring_note}</span></> : "No recruiter or hiring manager found yet. dot looks one up once the job is a verified fit."}</Empty>}
+        {hiring.map((r) => <ContactCard key={r.id} job={job} r={r} onPatchReferral={onPatchReferral} />)}
       </section>
       {adding ? (
         <form onSubmit={add} className="rounded-xl border border-indigo-200 bg-indigo-50/30 p-3 space-y-2">

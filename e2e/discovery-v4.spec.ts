@@ -42,7 +42,7 @@ test("V3 Outreach tab: recruiter email draft, mail link, mark sent sets a 5-busi
   await row(page, "Postman").click();
   await page.getByRole("tab", { name: /Outreach/ }).click();
   expect(await page.getByRole("tablist", { name: "Job details" }).evaluate((tabs) => tabs.scrollWidth <= tabs.clientWidth)).toBe(true);
-  await expect(page.getByTestId("outreach-rules")).toContainText("one referral at a time");
+  await expect(page.getByTestId("outreach-rules")).toContainText("up to two referrals per company");
   const card = page.getByTestId("contact-card");
   await expect(card).toHaveAttribute("data-kind", "recruiter");
   await expect(card).toContainText("Riya Recruiter");

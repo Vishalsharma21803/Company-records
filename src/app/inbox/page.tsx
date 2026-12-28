@@ -8,6 +8,6 @@ import { slackLink, userPage } from "@/lib/user-page";
 export const dynamic = "force-dynamic";
 
 export default userPage(async (me) => {
-  const jobs = await listJobs(), account = await mailAccount();
+  const [jobs, account] = await Promise.all([listJobs(), mailAccount()]);
   return <ToastProvider><Suspense><InboxPage initial={jobs} slackThread={slackLink(me)} gmailAccount={account?.address} /></Suspense></ToastProvider>;
 });

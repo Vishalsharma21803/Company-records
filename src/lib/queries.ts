@@ -33,34 +33,70 @@ export function fitTierFor(searchRules: unknown) {
 
 export async function listJobs(): Promise<JobRow[]> {
   const rows = await sql`
+    with cfg as (
+      select
+        max(case when key = 'profile' then value->>'total_experience' end) as candidate_experience,
+        (select value from app_settings where key = 'search_rules' limit 1) as search_rules
+      from app_settings
+      where key in ('profile', 'search_rules')
+    ),
+    resumes_by_job as (
+      select r.job_id,
+        json_agg(json_build_object(
+          'id', r.id, 'label', r.label, 'filename', r.filename, 'created_at', r.created_at,
+          'base_score', r.base_score, 'tailored_score', r.tailored_score, 'reviewer_decision', r.reviewer_decision,
+          'report', r.report,
+          'change_note',
+          case when coalesce(r.report,'') like '%**What changed:** %' then nullif(split_part(split_part(r.report, '**What changed:** ', 2), E'\n', 1),'')
+          when r.label ilike 'Tailored resume%' then nullif(split_part(split_part(coalesce(r.report,''), '**Draft changes:** ', 2), E'\n', 1),'')
+          when r.label ilike 'Original kept%' then coalesce(nullif(split_part(split_part(coalesce(r.report,''), '**Original kept.** ', 2), E'\n', 1),''), 'Original kept.')
+          when r.label ilike 'Base resume after review%' and r.reviewer_decision = 'reject' then 'Original kept — the draft did not pass review.'
+          when r.label ilike 'Base resume after review%' then 'Original kept — the draft did not improve keyword coverage.'
+          when r.label ilike 'Base resume%' then 'Original kept — no tailoring needed.'
+          end
+        ) order by r.created_at desc) as resumes
+      from resumes r
+      where r.job_id is not null and r.is_current
+      group by r.job_id
+    ),
+    referrals_by_job as (
+      select f.job_id,
+        json_agg(json_build_object(
+          'id', f.id, 'name', f.name, 'title', f.title, 'linkedin_url', f.linkedin_url,
+          'reason', f.reason, 'message', f.message, 'status', f.status, 'sent_at', f.sent_at, 'kind', f.kind, 'email', f.email,
+          'email_status', f.email_status, 'evidence', f.evidence, 'subject', f.subject, 'is_alumni', f.is_alumni, 'tenure_months', f.tenure_months,
+          'followup_at', to_char(f.followup_at, 'YYYY-MM-DD'), 'linkedin_message', f.linkedin_message, 'connect_note', f.connect_note, 'hook', f.hook
+        ) order by case f.kind when 'referral' then 0 when 'recruiter' then 1 when 'hiring_manager' then 2 when 'post_author' then 3 else 4 end, f.created_at) as referrals
+      from referrals f
+      group by f.job_id
+    ),
+    emails_by_job as (
+      select e.job_id,
+        count(*) filter (where e.category = 'action' and e.done_at is null)::int as new_emails,
+        count(*)::int as email_count
+      from emails e
+      where e.job_id is not null
+      group by e.job_id
+    )
     select j.id, coalesce(c.name, '—') as company, j.company_id, j.title, j.platform, j.url, j.apply_url, j.location, j.work_mode,
       j.experience, j.match_pct, j.why_fit, j.gaps, to_char(j.posted_at, 'YYYY-MM-DD') as posted_at, j.applicants, j.easy_apply, j.is_open,
       j.stage, j.blocked_reason, j.salary_text, j.salary_source_url, j.priority, j.resume_plan, j.applied_at, to_char(j.follow_up_at, 'YYYY-MM-DD') as follow_up_at, j.notes, j.archived,
-      j.created_by, j.created_at, j.updated_at, j.jd_text,
+      j.created_by, j.created_at, j.updated_at,
+      case when not j.archived and j.stage = 'ready' then j.jd_text else null end as jd_text,
       j.source, j.apply_route, j.requisition_key, j.open_status, j.open_evidence, j.open_checked_at, j.fit_status, j.experience_status,
       j.experience_evidence, j.skills_matched, j.skills_total, coalesce(j.verify_reasons, '{}') as verify_reasons, j.lead_url, coalesce(j.also_on, '[]') as also_on, j.outreach_status,
-      (select value->>'total_experience' from app_settings where key = 'profile') as candidate_experience,
-      (select value from app_settings where key = 'search_rules') as search_rules,
-      coalesce((select json_agg(json_build_object('id', r.id, 'label', r.label, 'filename', r.filename, 'created_at', r.created_at,
-        'base_score', r.base_score, 'tailored_score', r.tailored_score, 'reviewer_decision', r.reviewer_decision,
-        'report', r.report,
-        'change_note',
-        case when coalesce(r.report,'') like '%**What changed:** %' then nullif(split_part(split_part(r.report, '**What changed:** ', 2), E'\n', 1),'')
-        when r.label ilike 'Tailored resume%' then nullif(split_part(split_part(coalesce(r.report,''), '**Draft changes:** ', 2), E'\n', 1),'')
-        when r.label ilike 'Original kept%' then coalesce(nullif(split_part(split_part(coalesce(r.report,''), '**Original kept.** ', 2), E'\n', 1),''), 'Original kept.')
-        when r.label ilike 'Base resume after review%' and r.reviewer_decision = 'reject' then 'Original kept — the draft did not pass review.'
-        when r.label ilike 'Base resume after review%' then 'Original kept — the draft did not improve keyword coverage.'
-        when r.label ilike 'Base resume%' then 'Original kept — no tailoring needed.'
-        end) order by r.created_at desc)
-        from resumes r where r.job_id = j.id and r.is_current), '[]') as resumes,
-      coalesce((select json_agg(json_build_object('id', f.id, 'name', f.name, 'title', f.title, 'linkedin_url', f.linkedin_url,
-        'reason', f.reason, 'message', f.message, 'status', f.status, 'sent_at', f.sent_at, 'kind', f.kind, 'email', f.email,
-        'email_status', f.email_status, 'evidence', f.evidence, 'subject', f.subject, 'is_alumni', f.is_alumni, 'tenure_months', f.tenure_months,
-        'followup_at', to_char(f.followup_at, 'YYYY-MM-DD'), 'linkedin_message', f.linkedin_message, 'connect_note', f.connect_note, 'hook', f.hook) order by case f.kind when 'recruiter' then 0 when 'hiring_manager' then 1 when 'post_author' then 2 else 3 end, f.created_at)
-        from referrals f where f.job_id = j.id), '[]') as referrals,
-      (select count(*) from emails e where e.job_id = j.id and e.category = 'action' and e.done_at is null)::int as new_emails,
-      (select count(*) from emails e where e.job_id = j.id)::int as email_count
-    from jobs j left join companies c on c.id = j.company_id
+      cfg.candidate_experience,
+      cfg.search_rules,
+      coalesce(rbj.resumes, '[]'::json) as resumes,
+      coalesce(fbj.referrals, '[]'::json) as referrals,
+      coalesce(ebj.new_emails, 0) as new_emails,
+      coalesce(ebj.email_count, 0) as email_count
+    from jobs j
+    cross join cfg
+    left join companies c on c.id = j.company_id
+    left join resumes_by_job rbj on rbj.job_id = j.id
+    left join referrals_by_job fbj on fbj.job_id = j.id
+    left join emails_by_job ebj on ebj.job_id = j.id
     order by j.archived, coalesce(j.priority, 9), j.created_at desc`;
   const tierOf = fitTierFor(rows[0]?.search_rules);
   return rows.map((r) => {

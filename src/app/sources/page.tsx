@@ -8,7 +8,7 @@ import { coverageFor } from "@/lib/source-coverage";
 export const dynamic = "force-dynamic";
 
 export default userPage(async (me) => {
-  const data = await getInsights();
-  const coverage = coverageFor(await getScraper());   // sequential: parallel queries through the pooler can stall
+  const [data, scraper] = await Promise.all([getInsights(), getScraper()]);
+  const coverage = coverageFor(scraper);
   return <ToastProvider><SourcesPage data={data} coverage={coverage} slackThread={slackLink(me)} /></ToastProvider>;
 });

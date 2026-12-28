@@ -9,37 +9,55 @@ const item = (page: import("@playwright/test").Page, name: string) => page.getBy
 const linkedIn = (page: import("@playwright/test").Page, name: string) =>
   page.getByTestId("linkedin-contact").filter({ hasText: name });
 
-test("P1 Email and LinkedIn use separate queues, with one active referral per company", async ({ page }) => {
-  await login(page);
-  await page.getByRole("link", { name: "Outreach" }).first().click();
-  await expect(page.getByTestId("outreach-mode")).toContainText("test mode");
-  await expect(page.getByTestId("outreach-counter")).toContainText("emails today 0/40");
-  await expect(item(page, "Ben Verified")).toHaveAttribute("data-state", "to_send");
-  await expect(item(page, "Ref One")).toHaveCount(0);
-  await page.getByRole("button", { name: "LinkedIn", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Email outreach" })).toHaveCount(0);
-  await expect(page.getByTestId("outreach-mode")).toHaveCount(0);
-  await expect(linkedIn(page, "Ref One")).toHaveAttribute("data-step", "new");
-  await expect(linkedIn(page, "Ref One").getByRole("link", { name: "Open LinkedIn profile" })).toHaveAttribute("href", /linkedin\.com\/in\/ref-one$/);
-  await expect(linkedIn(page, "Ref Two")).toHaveCount(0);
-  await page.getByRole("tab", { name: /Backup referrals/ }).click();
-  await expect(linkedIn(page, "Ref Two")).toContainText("Suggested first contact: Ref One");
-  await expect(linkedIn(page, "Ref Two").getByRole("link", { name: "Open LinkedIn profile" })).toBeVisible();
-  await expect(linkedIn(page, "Ref Two").getByRole("button", { name: "Copy connection note" })).toBeVisible();
-  await linkedIn(page, "Ref Two").getByRole("button", { name: "Copy connection note" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Connection note copied" })).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Hi Ref Two!");
-  await expect(linkedIn(page, "Ref Two")).toHaveAttribute("data-step", "new");
-  await expect(linkedIn(page, "Ref Two").getByRole("button", { name: "Mark request sent" })).toBeVisible();
-  await page.getByRole("button", { name: "Hiring contacts", exact: true }).click();
-  await expect(linkedIn(page, "Asha Catchall")).toBeVisible();
-  await expect(linkedIn(page, "Ref One")).toHaveCount(0);
-  await page.getByRole("button", { name: "Referral contacts", exact: true }).click();
-  await expect(linkedIn(page, "Ref One")).toBeVisible();
-  await expect(linkedIn(page, "Asha Catchall")).toHaveCount(0);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole("button", { name: "LinkedIn", exact: true })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+test("P1 Email and LinkedIn use separate queues, referral-first with up to two active referrals per company", async ({ page }) => {
+  const sql = db();
+  let refThreeId: string | null = null;
+  try {
+    const [{ job_id }] = await sql`select job_id from referrals where name = 'Ref One'`;
+    const [inserted] = await sql`insert into referrals(job_id, kind, name, title, linkedin_url, linkedin_message, connect_note, hook, created_at)
+      values (${job_id}, 'referral', 'Ref Three', 'Software Engineer', 'https://www.linkedin.com/in/ref-three', 'Hi Ref Three, would you refer me?', 'Hi Ref Three!', 'works with Node', now()) returning id`;
+    refThreeId = String(inserted.id);
+
+    await login(page);
+    await page.getByRole("link", { name: "Outreach" }).first().click();
+    await expect(page.getByTestId("outreach-mode")).toContainText("test mode");
+    await expect(page.getByTestId("outreach-counter")).toContainText("emails today 0/40");
+    await expect(item(page, "Ben Verified")).toHaveAttribute("data-state", "to_send");
+    await expect(item(page, "Ref One")).toHaveCount(0);
+    await page.getByRole("button", { name: "LinkedIn", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Email outreach" })).toHaveCount(0);
+    await expect(page.getByTestId("outreach-mode")).toHaveCount(0);
+    // Up to 2 active referrals per company appear directly in To connect, and referrals rank above hiring contacts.
+    await expect(linkedIn(page, "Ref One")).toHaveAttribute("data-step", "new");
+    await expect(linkedIn(page, "Ref Two")).toHaveAttribute("data-step", "new");
+    await expect(linkedIn(page, "Ref One").getByRole("link", { name: "Open LinkedIn profile" })).toHaveAttribute("href", /linkedin\.com\/in\/ref-one$/);
+    await expect(linkedIn(page, "Ref Three")).toHaveCount(0);
+    const names = await page.getByTestId("linkedin-contact").allTextContents();
+    expect(names.findIndex((t) => t.includes("Ref One"))).toBeLessThan(names.findIndex((t) => t.includes("Ben Verified")));
+    expect(names.findIndex((t) => t.includes("Ref Two"))).toBeLessThan(names.findIndex((t) => t.includes("Ben Verified")));
+    await page.getByRole("tab", { name: /Backup referrals/ }).click();
+    await expect(linkedIn(page, "Ref Three")).toContainText("Suggested first contact: Ref One");
+    await expect(linkedIn(page, "Ref Three").getByRole("link", { name: "Open LinkedIn profile" })).toBeVisible();
+    await expect(linkedIn(page, "Ref Three").getByRole("button", { name: "Copy connection note" })).toBeVisible();
+    await linkedIn(page, "Ref Three").getByRole("button", { name: "Copy connection note" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Connection note copied" })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Hi Ref Three!");
+    await expect(linkedIn(page, "Ref Three")).toHaveAttribute("data-step", "new");
+    await expect(linkedIn(page, "Ref Three").getByRole("button", { name: "Mark request sent" })).toBeVisible();
+    await page.getByRole("button", { name: "Hiring contacts", exact: true }).click();
+    await expect(linkedIn(page, "Asha Catchall")).toBeVisible();
+    await expect(linkedIn(page, "Ref One")).toHaveCount(0);
+    await page.getByRole("button", { name: "Referral contacts", exact: true }).click();
+    await expect(linkedIn(page, "Ref One")).toBeVisible();
+    await expect(linkedIn(page, "Ref Two")).toBeVisible();
+    await expect(linkedIn(page, "Asha Catchall")).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("button", { name: "LinkedIn", exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  } finally {
+    if (refThreeId) await sql`delete from referrals where id = ${refThreeId}`;
+    await sql.end();
+  }
 });
 
 test("P2 Send email asks first, attaches the job's PDF, records in capture mode and moves the contact to Waiting", async ({ page }) => {
@@ -109,31 +127,40 @@ test("P4 follow-up due: send once, never twice", async ({ page }) => {
   } finally { await sql.end(); }
 });
 
-test("P5 LinkedIn invitation, acceptance, referral ask and response persist without changing email status", async ({ page }) => {
+test("P5 LinkedIn invitation, acceptance, referral ask and response persist, stay on current tab, and leave email status unchanged", async ({ page }) => {
   await login(page);
   await page.goto("/outreach");
   await page.setViewportSize({ width: 390, height: 844 });
   const openLinkedIn = () => page.getByRole("button", { name: "LinkedIn", exact: true }).click();
   const tabs = page.getByRole("tablist", { name: "LinkedIn queue" });
   await openLinkedIn();
+  // Marking Ref One sent keeps the user on "To connect" so they can immediately mark Ref Two sent too.
   await linkedIn(page, "Ref One").getByRole("button", { name: "Mark request sent" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Connection request recorded" })).toBeVisible();
+  await expect(tabs.getByRole("tab", { name: /To connect/ })).toHaveAttribute("aria-selected", "true");
+  await expect(linkedIn(page, "Ref One")).toHaveCount(0);
+  await expect(linkedIn(page, "Ref Two")).toBeVisible();
+  await linkedIn(page, "Ref Two").getByRole("button", { name: "Mark request sent" }).click();
+  await expect(tabs.getByRole("tab", { name: /To connect/ })).toHaveAttribute("aria-selected", "true");
   await tabs.getByRole("tab", { name: /Requests sent/ }).click();
   await expect(linkedIn(page, "Ref One")).toHaveAttribute("data-step", "invited");
+  await expect(linkedIn(page, "Ref Two")).toHaveAttribute("data-step", "invited");
   await page.reload();
   await openLinkedIn();
   await tabs.getByRole("tab", { name: /Requests sent/ }).click();
-  await linkedIn(page, "Ref One").getByRole("button", { name: "Mark connected" }).click();
-  await tabs.getByRole("tab", { name: /ready to message/i }).click();
-  await expect(linkedIn(page, "Ref One")).toHaveAttribute("data-step", "connected");
-  await linkedIn(page, "Ref One").getByRole("button", { name: "Mark referral asked" }).click();
-  await tabs.getByRole("tab", { name: /Waiting for reply/ }).click();
-  await expect(linkedIn(page, "Ref One")).toContainText("follow up");
-  await tabs.getByRole("tab", { name: /Backup referrals/ }).click();
-  await linkedIn(page, "Ref Two").getByRole("button", { name: "Mark request sent" }).click();
+  // One-click "Connected & message sent" replaces separate "Mark connected" step; copy message is right on the card.
+  await expect(linkedIn(page, "Ref One").getByRole("button", { name: "Mark connected" })).toHaveCount(0);
+  await expect(linkedIn(page, "Ref One").getByRole("button", { name: "Copy referral message" })).toBeVisible();
+  await linkedIn(page, "Ref One").getByRole("button", { name: "Connected & message sent" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Connection & message recorded" })).toBeVisible();
   await expect(tabs.getByRole("tab", { name: /Requests sent/ })).toHaveAttribute("aria-selected", "true");
-  await expect(linkedIn(page, "Ref Two")).toHaveAttribute("data-step", "invited");
+  await expect(linkedIn(page, "Ref Two")).toBeVisible();
   await tabs.getByRole("tab", { name: /Waiting for reply/ }).click();
+  await expect(linkedIn(page, "Ref One")).toHaveAttribute("data-step", "asked");
+  await expect(linkedIn(page, "Ref One")).toContainText("Connected");
+  await expect(linkedIn(page, "Ref One")).toContainText("follow up");
   await linkedIn(page, "Ref One").getByRole("button", { name: "Mark replied" }).click();
+  await expect(tabs.getByRole("tab", { name: /Waiting for reply/ })).toHaveAttribute("aria-selected", "true");
   await tabs.getByRole("tab", { name: /Replied \/ closed/ }).click();
   await expect(linkedIn(page, "Ref One")).toHaveAttribute("data-step", "replied");
   await linkedIn(page, "Ref One").getByRole("button", { name: "Mark referred" }).click();
@@ -142,6 +169,7 @@ test("P5 LinkedIn invitation, acceptance, referral ask and response persist with
   await expect(linkedIn(page, "Ref Two")).toBeVisible();
   await tabs.getByRole("tab", { name: /To connect/ }).click();
   await linkedIn(page, "Asha Catchall").getByRole("button", { name: "Mark request sent" }).click();
+  await expect(tabs.getByRole("tab", { name: /To connect/ })).toHaveAttribute("aria-selected", "true");
   await tabs.getByRole("tab", { name: /Requests sent/ }).click();
   await expect(linkedIn(page, "Asha Catchall")).toBeVisible();
   await page.getByRole("button", { name: "Email", exact: true }).click();
@@ -199,7 +227,7 @@ test("P7 live sending needs the dashboard switch, the live database and Gmail; a
   try { const [{ n }] = await sql`select count(*)::int as n from outreach_emails where mode = 'live'`; expect(n).toBe(0); } finally { await sql.end(); }
 });
 
-test("P8 queue groups one person across jobs and releases backups after the first referral's follow-up date", async () => {
+test("P8 queue groups one person across jobs, ranks referrals above HR, allows up to 2 active referrals/company and releases backups after follow-up date", async () => {
   process.env.DB_SCHEMA = schema;
   const { buildQueue } = await import("../src/lib/outreach");
   const base = { kind: "referral", title: null, email: null, email_status: null, evidence: null, reason: null, hook: null, is_alumni: false, sent_at: null, followup_at: null,
@@ -209,14 +237,23 @@ test("P8 queue groups one person across jobs and releases backups after the firs
     { ...base, id: "1", job_id: "j1", job_title: "FE", name: "Amy", linkedin_url: "https://in.linkedin.com/in/amy", status: "sent", followup_at: "2026-12-20", created_at: "1" },
     { ...base, id: "2", job_id: "j2", job_title: "BE", name: "Amy", linkedin_url: "https://www.linkedin.com/in/amy/", status: "to_contact", created_at: "2" },
     { ...base, id: "3", job_id: "j1", job_title: "FE", name: "Raj", linkedin_url: "https://www.linkedin.com/in/raj", status: "to_contact", created_at: "3" },
+    { ...base, id: "4", job_id: "j1", job_title: "FE", name: "Sam", linkedin_url: "https://www.linkedin.com/in/sam", status: "to_contact", created_at: "4" },
+    { ...base, id: "5", job_id: "j1", job_title: "FE", kind: "recruiter", stage: "applied", name: "Hannah HR", linkedin_url: "https://www.linkedin.com/in/hannah-hr", status: "to_contact", created_at: "0" },
   ];
   const q1 = buildQueue(rows as never, "2026-12-14");
   expect(q1.filter((i) => i.primary.name === "Amy")).toHaveLength(1);
   expect(q1.find((i) => i.primary.name === "Amy")!.ids.sort()).toEqual(["1", "2"]);
-  expect(q1.find((i) => i.primary.name === "Raj")!.state).toBe("queued");
+  // 1 waiting (Amy) + 1 open slot (Raj) = 2 active referrals; 3rd referral (Sam) is queued as Backup.
+  expect(q1.find((i) => i.primary.name === "Raj")!.state).toBe("to_send");
+  expect(q1.find((i) => i.primary.name === "Sam")!.state).toBe("queued");
+  // Referral (Raj, normal priority) still ranks above HR/Recruiter (Hannah HR, high priority).
+  const toSend = q1.filter((i) => i.state === "to_send");
+  expect(toSend.map((i) => i.primary.name)).toEqual(["Raj", "Hannah HR"]);
+  // Once Amy's follow-up date passes, Sam is released to to_send.
   const q2 = buildQueue(rows as never, "2026-12-21");
   expect(q2.find((i) => i.primary.name === "Amy")!.state).toBe("followup");
   expect(q2.find((i) => i.primary.name === "Raj")!.state).toBe("to_send");
+  expect(q2.find((i) => i.primary.name === "Sam")!.state).toBe("to_send");
 });
 
 test("P9 a job without a PDF uses the approved original and refuses to send when it is unavailable", async ({ page }) => {

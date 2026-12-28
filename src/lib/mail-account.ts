@@ -6,12 +6,16 @@ import { tenant } from "./tenant";
 export type MailAccount = { address: string; password: string; from: "server" | "dashboard" };
 type Saved = { address: string; enc: string; saved_at: string };
 
-export async function mailAccount(): Promise<MailAccount | null> {
-  const [r] = await sql`select value from app_settings where key = 'gmail_account'`;
-  const s = r?.value as Saved | undefined;
+export function resolveMailAccount(raw: unknown): MailAccount | null {
+  const s = raw as Saved | undefined;
   if (s?.enc) { try { return { address: s.address, password: decrypt(s.enc), from: "dashboard" }; } catch { return null; } }
   const address = process.env.GMAIL_ADDRESS, password = process.env.GMAIL_APP_PASSWORD?.replace(/\s/g, "");
   return tenant().owner && address && password ? { address, password, from: "server" } : null;
+}
+
+export async function mailAccount(): Promise<MailAccount | null> {
+  const [r] = await sql`select value from app_settings where key = 'gmail_account'`;
+  return resolveMailAccount(r?.value);
 }
 export async function saveMailAccount(address: string, password: string) {
   const v: Saved = { address: address.trim().toLowerCase(), enc: encrypt(password.replace(/\s/g, "")), saved_at: new Date().toISOString() };
