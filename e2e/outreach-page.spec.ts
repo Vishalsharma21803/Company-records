@@ -148,14 +148,16 @@ test("P5 LinkedIn invitation, acceptance, referral ask and response persist, sta
   await page.reload();
   await openLinkedIn();
   await tabs.getByRole("tab", { name: /Requests sent/ }).click();
-  await linkedIn(page, "Ref One").getByRole("button", { name: "Mark connected" }).click();
+  // One-click "Connected & message sent" replaces separate "Mark connected" step; copy message is right on the card.
+  await expect(linkedIn(page, "Ref One").getByRole("button", { name: "Mark connected" })).toHaveCount(0);
+  await expect(linkedIn(page, "Ref One").getByRole("button", { name: "Copy referral message" })).toBeVisible();
+  await linkedIn(page, "Ref One").getByRole("button", { name: "Connected & message sent" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Connection & message recorded" })).toBeVisible();
   await expect(tabs.getByRole("tab", { name: /Requests sent/ })).toHaveAttribute("aria-selected", "true");
   await expect(linkedIn(page, "Ref Two")).toBeVisible();
-  await tabs.getByRole("tab", { name: /ready to message/i }).click();
-  await expect(linkedIn(page, "Ref One")).toHaveAttribute("data-step", "connected");
-  await linkedIn(page, "Ref One").getByRole("button", { name: "Mark referral asked" }).click();
-  await expect(tabs.getByRole("tab", { name: /ready to message/i })).toHaveAttribute("aria-selected", "true");
   await tabs.getByRole("tab", { name: /Waiting for reply/ }).click();
+  await expect(linkedIn(page, "Ref One")).toHaveAttribute("data-step", "asked");
+  await expect(linkedIn(page, "Ref One")).toContainText("Connected");
   await expect(linkedIn(page, "Ref One")).toContainText("follow up");
   await linkedIn(page, "Ref One").getByRole("button", { name: "Mark replied" }).click();
   await expect(tabs.getByRole("tab", { name: /Waiting for reply/ })).toHaveAttribute("aria-selected", "true");

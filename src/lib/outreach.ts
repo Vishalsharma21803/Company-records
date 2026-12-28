@@ -173,12 +173,13 @@ export async function setLinkedInProgress(id: string, step: LinkedInStep) {
   const value: LinkedInProgress = {
     step, changed_at: now,
     ...(step === "connected" ? { connected_at: now } : {}),
-    ...(step === "asked" ? { followup_at: followUpDate() } : {}),
+    ...(step === "asked" ? { connected_at: now, followup_at: followUpDate() } : {}),
   };
   const key = LINKEDIN_PREFIX + slug;
   await sql`insert into app_settings(key,value) values (${key}, ${sql.json(value)})
     on conflict (key) do update set value =
       case when ${step} in ('new','invited') then excluded.value
+      when ${step} = 'asked' and app_settings.value ? 'connected_at' then (app_settings.value - 'followup_at') || (excluded.value - 'connected_at')
       else (app_settings.value - 'followup_at') || excluded.value end,
       updated_at = now()`;
   return true;

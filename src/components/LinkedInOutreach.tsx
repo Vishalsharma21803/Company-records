@@ -19,12 +19,12 @@ const CONTACT_TYPES = { all: "All contacts", hiring: "Hiring contacts", referral
 type ContactType = keyof typeof CONTACT_TYPES;
 
 const HELP: Record<Queue, string> = {
-  new: "Open a profile, send the connection request on LinkedIn, then mark it sent here.",
-  invited: "Check the LinkedIn profile. If it shows 1st, mark the contact connected.",
+  new: "Open a profile, send the connection request on LinkedIn, then mark it sent — or if already connected, copy the message, send it, and click Connected & message sent.",
+  invited: "Check the LinkedIn profile. Once connected, copy your message, send it on LinkedIn, and click Connected & message sent.",
   connected: "Send your saved message on LinkedIn, then record it here.",
   asked: "Your LinkedIn message is recorded. Mark the outcome here when you hear back.",
   followup: "These contacts are due for a follow-up. Open their profile to continue the conversation.",
-  queued: "These are backup referral contacts at companies where two referrals are already active or suggested. You can open their profiles or record a request you already sent.",
+  queued: "These are backup referral contacts at companies where two referrals are already active or suggested. You can open their profiles or record outreach directly.",
   done: "Review replies, successful referrals, and closed conversations.",
 };
 
@@ -86,7 +86,7 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
         <PrioritySelect value={prio} onChange={(v) => { setPrio(v); setExpanded(null); }} />
       </div>
       <div role="tablist" aria-label="LinkedIn queue" className="flex flex-wrap gap-1">
-        {(Object.keys(QUEUES) as Queue[]).map((key) => (
+        {(Object.keys(QUEUES) as Queue[]).filter((key) => key !== "connected" || tab === "connected" || (groups.connected?.length ?? 0) > 0).map((key) => (
           <button key={key} role="tab" aria-selected={tab === key}
             onClick={() => { setTab(key); setExpanded(null); }}
             className={cx("rounded-lg px-3 py-1.5 text-sm font-medium", tab === key ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100")}>
@@ -157,10 +157,12 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
                   {canLogInvite && <>
                     {note && note.length <= 200 && <Button size="sm" onClick={() => copy(note, "Connection note copied")}>Copy connection note</Button>}
                     <Button size="sm" disabled={disabled} onClick={() => mark(item, "invited", "Connection request recorded")}>Mark request sent</Button>
-                    <Button size="sm" variant="ghost" disabled={disabled} onClick={() => mark(item, "connected", "Connection recorded")}>Already connected</Button>
+                    {message && <Button size="sm" onClick={() => copy(message, "LinkedIn message copied")}>{isReferral ? "Copy referral message" : "Copy DM"}</Button>}
+                    <Button size="sm" variant="ghost" disabled={disabled} onClick={() => mark(item, "asked", "Connection & message recorded")}>Connected & message sent</Button>
                   </>}
                   {tab === "invited" && <>
-                    <Button size="sm" variant="primary" disabled={disabled} onClick={() => mark(item, "connected", "Connection accepted")}>Mark connected</Button>
+                    {message && <Button size="sm" onClick={() => copy(message, "LinkedIn message copied")}>{isReferral ? "Copy referral message" : "Copy DM"}</Button>}
+                    <Button size="sm" variant="primary" disabled={disabled} onClick={() => mark(item, "asked", "Connection & message recorded")}>Connected & message sent</Button>
                     <Button size="sm" variant="ghost" disabled={disabled} onClick={() => mark(item, "no_reply", "Closed with no response")}>Close request</Button>
                   </>}
                   {tab === "connected" && <>
