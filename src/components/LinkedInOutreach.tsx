@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { AlertCircle, ArrowUpRight, CheckCircle2, ChevronRight, ExternalLink, Search } from "lucide-react";
-import type { LinkedInItem, LinkedInStep } from "@/lib/outreach";
+import type { LinkedInItem, LinkedInProgress, LinkedInStep } from "@/lib/outreach";
 import { isAppliedStage } from "@/lib/stages";
 import { useAlumniLabel } from "./Me";
 import { Button, copyText, cx, fmtDate, inputCls, useToast } from "./ui-extra";
@@ -36,7 +36,11 @@ function queue(item: LinkedInItem): Queue {
   return item.state === "queued" ? "queued" : "new";
 }
 
-export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; reload: () => Promise<void> }) {
+export function LinkedInOutreach({ items, reload, onStatusSaved }: {
+  items: LinkedInItem[];
+  reload: () => Promise<void>;
+  onStatusSaved: (item: LinkedInItem, progress: LinkedInProgress) => void;
+}) {
   const alumniLabel = useAlumniLabel();
   const toast = useToast();
   const [tab, setTab] = useState<Queue>("new");
@@ -68,8 +72,10 @@ export function LinkedInOutreach({ items, reload }: { items: LinkedInItem[]; rel
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.primary.id, step }),
       });
       if (!result.ok) throw new Error("Couldn’t update LinkedIn status");
-      await reload();
+      const { progress } = await result.json() as { progress: LinkedInProgress };
+      onStatusSaved(item, progress);
       toast(label);
+      await reload();
     } catch { toast("Couldn’t update LinkedIn status", false); }
     finally { setBusy(null); }
   }
