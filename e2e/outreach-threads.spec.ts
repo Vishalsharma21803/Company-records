@@ -389,3 +389,33 @@ test("T4 Email drawer multi-turn reply in capture mode: nested dialog Escape/Tab
   }
   expect(pageErrors).toEqual([]);
 });
+
+test("T5 Conversation loading retries a dropped connection by itself and offers Try again when it stays down", async ({ page }) => {
+  await login(page);
+  await page.goto("/outreach");
+  await hydrated(page);
+  await page.getByRole("button", { name: "LinkedIn", exact: true }).click();
+  await page.getByTestId("linkedin-contact").filter({ hasText: "Ref One" }).getByRole("button", { name: "Ref One" }).click();
+  const drawer = page.getByTestId("linkedin-contact-drawer");
+
+  let calls = 0;
+  let failures = 1;
+  await page.route("**/api/outreach/thread?*", (route) => {
+    calls++;
+    return calls <= failures ? route.abort("connectionreset") : route.continue();
+  });
+  await drawer.getByTestId("drawer-tab-thread").click();
+  await expect(drawer.getByTestId("coach-section")).toBeVisible();
+  expect(calls).toBeGreaterThan(1);
+
+  await drawer.getByTestId("drawer-tab-profile").click();
+  calls = 0;
+  failures = Infinity;
+  await drawer.getByTestId("drawer-tab-thread").click();
+  await expect(drawer.getByTestId("thread-retry-btn")).toBeVisible();
+  await expect(drawer.getByText("Your messages are saved")).toBeVisible();
+  failures = 0;
+  await drawer.getByTestId("thread-retry-btn").click();
+  await expect(drawer.getByTestId("coach-section")).toBeVisible();
+  await expect(drawer.getByTestId("thread-retry-btn")).toHaveCount(0);
+});

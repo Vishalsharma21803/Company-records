@@ -127,10 +127,25 @@ export function OutreachThreadPanel({
     setLoading(true);
     setLoadErr("");
     try {
-      const r = await fetch(`/api/outreach/thread?referral_id=${encodeURIComponent(p.id)}`, { cache: "no-store" });
-      const d = await r.json().catch(() => null);
+      // Reading is safe to repeat, so a dropped connection or a server hiccup gets two more tries.
+      let r: Response | null = null;
+      let d = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt) await new Promise((resolve) => setTimeout(resolve, attempt * 700));
+        try {
+          r = await fetch(`/api/outreach/thread?referral_id=${encodeURIComponent(p.id)}`, {
+            cache: "no-store", signal: AbortSignal.timeout(12_000),
+          });
+          d = await r.json().catch(() => null);
+          if ((r.ok && d) || (r.status >= 400 && r.status < 500)) break;
+        } catch { r = null; d = null; }
+      }
+      if (!r) {
+        setLoadErr("Couldn't reach the dashboard. Your messages are saved. Check your connection, then try again.");
+        return;
+      }
       if (!r.ok || !d) {
-        setLoadErr(d?.error || "Couldn't load conversation history.");
+        setLoadErr(d?.error || `Couldn't load conversation history (error ${r.status}).`);
         return;
       }
       const tr = d as ThreadResponse;
@@ -375,7 +390,8 @@ export function OutreachThreadPanel({
   if (loadErr && !data) {
     return (
       <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800" role="alert">
-        {loadErr}
+        <p>{loadErr}</p>
+        <Button size="sm" className="mt-2" data-testid="thread-retry-btn" onClick={() => void loadThread()}>Try again</Button>
       </div>
     );
   }
