@@ -238,6 +238,39 @@ test("T3 LinkedIn drawer Conversation & dot workflow: paste reply, Replied + Nee
   await expect(drawer.getByTestId("draft-body-input")).toHaveValue(/vishal2003ggg@gmail\.com/);
   await page.unroute("**/api/outreach/coach");
 
+  // The server saves the answer but the browser loses the response: the panel must pick up the saved answer.
+  let posts = 0;
+  await page.route("**/api/outreach/coach", async (route) => {
+    posts++;
+    const body = route.request().postDataJSON();
+    const conn = db();
+    try {
+      const [ref] = await conn`select id, job_id from referrals where id = ${body.referral_id}`;
+      const [msg] = await conn`select contact_key from outreach_messages where referral_id = ${ref.id} and scope = 'external' limit 1`;
+      const result = {
+        reply_to_user: "Recovered after the drop.",
+        draft: { channel: "linkedin", subject: null, body: "Recovered draft: vishal2003ggg@gmail.com" },
+        suggested_status: null, warnings: [],
+      };
+      await route.abort("connectionreset");
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await conn`insert into outreach_messages(contact_key, referral_id, job_id, scope, channel, direction, body, draft_json, source, meta)
+        values (${msg.contact_key}, ${ref.id}, ${ref.job_id}, 'coach', 'coach', 'assistant', ${result.reply_to_user},
+          ${conn.json(result)}, 'coach', ${conn.json({ client_turn_id: body.client_turn_id, provider: "dot-claude" })})`;
+    } finally {
+      await conn.end();
+    }
+  });
+  await drawer.getByTestId("coach-input").fill("Try once more");
+  await drawer.getByTestId("coach-send-btn").click();
+  await expect(drawer.getByTestId("coach-recovering")).toBeVisible();
+  await expect(drawer.getByTestId("coach-message").filter({ hasText: "Recovered after the drop." })).toBeVisible({ timeout: 20_000 });
+  await expect(drawer.getByTestId("draft-body-input")).toHaveValue(/Recovered draft/);
+  await expect(drawer.getByTestId("coach-input")).toHaveValue("");
+  await expect(drawer.getByTestId("coach-error")).toHaveCount(0);
+  expect(posts).toBe(1);
+  await page.unroute("**/api/outreach/coach");
+
   // Copy & log sent -> appends outbound LinkedIn message and clears Needs reply
   await drawer.getByTestId("copy-and-log-sent-btn").click();
   await expect(drawer.getByTestId("external-message").filter({ hasText: "vishal2003ggg@gmail.com" })).toBeVisible();

@@ -90,6 +90,7 @@ export function OutreachThreadPanel({
   // Private coach chat state
   const [coachInput, setCoachInput] = useState("");
   const [coaching, setCoaching] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const [coachErr, setCoachErr] = useState("");
   const [coachMeta, setCoachMeta] = useState<{ provider?: string; fallback?: string | null } | null>(null);
   const [suggestedStatus, setSuggestedStatus] = useState<"replied" | "referred" | "no_reply" | null>(null);
@@ -179,14 +180,34 @@ export function OutreachThreadPanel({
     }
   }
 
+  /** The connection can drop while the server is still drafting. Look for this turn's saved answer instead of failing. */
+  async function recoverCoachTurn(turnId: string): Promise<{ thread: ThreadResponse | null; answer: ThreadMessage | null }> {
+    const deadline = Date.now() + 60_000; // the server stops at 60 s
+    let thread: ThreadResponse | null = null;
+    while (Date.now() < deadline) {
+      try {
+        const r = await fetch(`/api/outreach/thread?referral_id=${encodeURIComponent(p.id)}`, {
+          cache: "no-store", signal: AbortSignal.timeout(10_000),
+        });
+        if (r.ok) {
+          thread = await r.json() as ThreadResponse;
+          const answer = thread.coach_messages.find((m) => m.direction === "assistant" && m.meta?.client_turn_id === turnId);
+          if (answer) return { thread, answer };
+        }
+      } catch { /* still offline; keep trying until the deadline */ }
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+    }
+    return { thread, answer: null };
+  }
+
   async function runCoach(promptText: string, includeInbound = false) {
     const inbound = includeInbound ? pasteText.trim() : "";
     const msg = promptText.trim();
     if ((!msg && !inbound) || coaching) return;
     setCoaching(true);
     setCoachErr("");
+    const clientTurnId = crypto.randomUUID();
     try {
-      const clientTurnId = crypto.randomUUID();
       const r = await fetch("/api/outreach/coach", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -224,8 +245,25 @@ export function OutreachThreadPanel({
       applyDraftFromPayload(d.result as CoachDraftPayload);
       if (inbound) onThreadChanged();
     } catch {
-      setCoachErr(`Connection error talking to ${aiName}. Try again.`);
+      setRecovering(true);
+      const { thread, answer } = await recoverCoachTurn(clientTurnId);
+      if (thread) {
+        setData(thread);
+        if (inbound && thread.external_messages.some((m) => m.external_msg_id === `paste:${clientTurnId}`)) {
+          setPasteText("");
+          onThreadChanged();
+        }
+      }
+      if (answer) {
+        if (msg === coachInput.trim()) setCoachInput("");
+        const meta = answer.meta as { provider?: string; fallback?: string | null } | null;
+        setCoachMeta(meta?.fallback ? { provider: aiName, fallback: meta.fallback } : null);
+        applyDraftFromPayload(answer.draft_json);
+      } else {
+        setCoachErr(`The connection dropped and no answer from ${aiName} was saved. Try again.`);
+      }
     } finally {
+      setRecovering(false);
       setCoaching(false);
     }
   }
@@ -598,6 +636,12 @@ export function OutreachThreadPanel({
               Apply status
             </Button>
           </div>
+        )}
+
+        {recovering && (
+          <p className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-700" role="status" data-testid="coach-recovering">
+            Connection dropped. Checking for {aiName}&apos;s saved answer…
+          </p>
         )}
 
         {coachErr && (
