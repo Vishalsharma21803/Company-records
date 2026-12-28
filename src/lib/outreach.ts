@@ -167,21 +167,33 @@ export function buildLinkedInQueue(rows: QueueRow[], saved: Map<string, LinkedIn
   }));
 }
 
-export async function setLinkedInProgress(id: string, step: LinkedInStep) {
+async function linkedInContact(id: string) {
   const [contact] = await sql`select r.linkedin_url, r.kind from referrals r join jobs j on j.id = r.job_id
     where r.id = ${id} and not j.archived`;
   const slug = linkedInSlug(contact?.linkedin_url as string | null);
-  if (!slug || (step === "referred" && contact.kind !== "referral")) return null;
+  return slug ? { key: LINKEDIN_PREFIX + slug, kind: contact.kind as string } : null;
+}
+
+export async function getLinkedInProgress(id: string) {
+  const contact = await linkedInContact(id);
+  if (!contact) return null;
+  const [saved] = await sql`select value from app_settings where key = ${contact.key}`;
+  return { progress: (saved?.value as LinkedInProgress | undefined) ?? null };
+}
+
+export async function setLinkedInProgress(id: string, step: LinkedInStep) {
+  const contact = await linkedInContact(id);
+  if (!contact || (step === "referred" && contact.kind !== "referral")) return null;
   const now = new Date().toISOString();
   const value: LinkedInProgress = {
     step, changed_at: now,
     ...(step === "connected" ? { connected_at: now } : {}),
     ...(step === "asked" ? { connected_at: now, followup_at: followUpDate() } : {}),
   };
-  const key = LINKEDIN_PREFIX + slug;
-  const [saved] = await sql`insert into app_settings(key,value) values (${key}, ${sql.json(value)})
+  const [saved] = await sql`insert into app_settings(key,value) values (${contact.key}, ${sql.json(value)})
     on conflict (key) do update set value =
-      case when ${step} in ('new','invited') then excluded.value
+      case when app_settings.value->>'step' = excluded.value->>'step' then app_settings.value
+      when ${step} in ('new','invited') then excluded.value
       when ${step} = 'asked' and app_settings.value ? 'connected_at' then (app_settings.value - 'followup_at') || (excluded.value - 'connected_at')
       else (app_settings.value - 'followup_at') || excluded.value end,
       updated_at = now() returning value`;

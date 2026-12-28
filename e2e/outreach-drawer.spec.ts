@@ -36,9 +36,27 @@ test("D1 LinkedIn Outreach side drawer opens on person click, shows profile & dr
   await page.keyboard.press("Shift+Tab");
   expect(await drawer.evaluate((el) => el.contains(document.activeElement))).toBe(true);
 
-  // Change status to "invited" ("Request sent") from inside the drawer -> stays open & reflects new status
+  await page.route("**/api/outreach/linkedin", (route) =>
+    route.fulfill({ status: 404, json: { error: "LinkedIn contact not found." } }));
+  await statusSelect.selectOption("invited");
+  await expect(drawer.getByRole("alert")).toHaveText("LinkedIn contact not found.");
+  await expect(statusSelect).toHaveValue("new");
+  await expect(statusSelect).toBeEnabled();
+  await page.unroute("**/api/outreach/linkedin");
+
+  // The server accepts the next update, but its HTTP response never reaches the browser.
+  await page.route("**/api/outreach/linkedin", async (route) => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    await route.abort("connectionreset");
+  }, { times: 1 });
+  let refreshStarted = false;
+  await page.route("**/api/outreach", () => { refreshStarted = true; }, { times: 1 });
   await statusSelect.selectOption("invited");
   await expect(statusSelect).toHaveValue("invited");
+  await expect(drawer.getByRole("alert")).toHaveCount(0);
+  await expect.poll(() => refreshStarted).toBe(true);
+  await expect(statusSelect).toBeEnabled();
   await expect(drawer.getByTestId("linkedin-drawer-quick-actions")).toContainText("Connected & message sent");
   await expect(drawer.getByRole("button", { name: "Mark connected" })).toHaveCount(0);
 

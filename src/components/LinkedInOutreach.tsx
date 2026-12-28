@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { AlertCircle, ArrowUpRight, CheckCircle2, ChevronRight, ExternalLink, Search } from "lucide-react";
 import type { LinkedInItem, LinkedInProgress, LinkedInStep } from "@/lib/outreach";
 import { isAppliedStage } from "@/lib/stages";
@@ -49,6 +49,8 @@ export function LinkedInOutreach({ items, reload, onStatusSaved }: {
   const [search, setSearch] = useState("");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const saving = useRef(false);
+  const [saveError, setSaveError] = useState<{ key: string; message: string } | null>(null);
   const groups = useMemo(() => {
     const grouped: Partial<Record<Queue, LinkedInItem[]>> = {};
     for (const item of items) {
@@ -66,18 +68,52 @@ export function LinkedInOutreach({ items, reload, onStatusSaved }: {
   const selectedItem = selectedKey ? items.find((it) => it.key === selectedKey) ?? null : null;
 
   async function mark(item: LinkedInItem, step: LinkedInStep, label: string) {
+    if (saving.current) return;
+    saving.current = true;
     setBusy(item.key);
+    setSaveError(null);
+    const endpoint = "/api/outreach/linkedin";
+    const id = item.primary.id;
+    let progress: LinkedInProgress | null = null;
+    let error: string | undefined;
     try {
-      const result = await fetch("/api/outreach/linkedin", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.primary.id, step }),
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, step }),
+        signal: AbortSignal.timeout(12_000),
       });
-      if (!result.ok) throw new Error("Couldn’t update LinkedIn status");
-      const { progress } = await result.json() as { progress: LinkedInProgress };
+      const body = await response.json().catch(() => null);
+      if (response.ok && body?.progress?.step === step) progress = body.progress;
+      else if (response.status >= 400 && response.status < 500) {
+        error = body?.error || "Couldn’t update LinkedIn status. Try again.";
+      }
+    } catch {
+      // A missing response can still mean the server saved the change.
+    }
+
+    if (!progress && !error) {
+      try {
+        const response = await fetch(`${endpoint}?id=${encodeURIComponent(id)}`, {
+          cache: "no-store", signal: AbortSignal.timeout(5_000),
+        });
+        if (response.ok) {
+          const body = await response.json();
+          if (body?.progress?.step === step) progress = body.progress;
+        }
+      } catch {
+        // Leave the last confirmed status visible.
+      }
+    }
+    saving.current = false;
+    setBusy(null);
+    if (progress) {
       onStatusSaved(item, progress);
       toast(label);
-      await reload();
-    } catch { toast("Couldn’t update LinkedIn status", false); }
-    finally { setBusy(null); }
+      void reload();
+    } else {
+      setSaveError({ key: item.key, message: error ?? "Couldn’t confirm that LinkedIn status was saved. Try again." });
+    }
   }
 
   async function copy(text: string, message: string) {
@@ -110,6 +146,8 @@ export function LinkedInOutreach({ items, reload, onStatusSaved }: {
         ))}
       </div>
       <p className="text-xs text-slate-600">{HELP[tab]}</p>
+      {busy && !selectedItem && <p role="status" className="text-sm text-slate-600">Saving LinkedIn status…</p>}
+      {saveError && selectedItem?.key !== saveError.key && <p role="alert" className="text-sm text-rose-700">{saveError.message}</p>}
       <label className="relative block sm:max-w-md"><Search className="absolute left-2.5 top-2.5 size-4 text-slate-400" />
         <input aria-label="Search LinkedIn contacts" placeholder="Search person, company or job" className={cx(inputCls, "pl-8")} value={search} onChange={(e) => setSearch(e.target.value)} />
       </label>
@@ -210,6 +248,7 @@ export function LinkedInOutreach({ items, reload, onStatusSaved }: {
         <LinkedInContactDrawer
           item={selectedItem}
           busy={busy === selectedItem.key}
+          saveError={saveError?.key === selectedItem.key ? saveError.message : undefined}
           onClose={() => setSelectedKey(null)}
           onMark={mark}
         />
