@@ -2,6 +2,8 @@
 import { useState } from "react";
 import { AlertCircle, AlertTriangle, CheckCircle2, ExternalLink, Loader2, Paperclip, Send } from "lucide-react";
 import { isAppliedStage } from "@/lib/stages";
+import { hasMarkdownLinks } from "@/lib/email-links";
+import { EmailBodyPreview } from "./EmailBodyPreview";
 import { Modal } from "./Modal";
 import { Button, cx, fmtDate, inputCls, useToast } from "./ui-extra";
 
@@ -84,6 +86,12 @@ export function SendEmailDialog({ target, mode: initialMode, sentToday, cap, onC
         <label className="block text-xs font-semibold text-slate-600">Message
           <textarea aria-label="Message" className={cx(inputCls, "mt-1 min-h-56 font-normal")} value={body} onChange={(e) => setBody(e.target.value)} />
         </label>
+        {hasMarkdownLinks(body) && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800" data-testid="email-link-preview">
+            <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Preview with clickable links</p>
+            <EmailBodyPreview text={body} />
+          </div>
+        )}
         <p className="flex items-center gap-1.5 text-xs text-slate-600" data-testid="send-attachment"><Paperclip className="size-3.5" />
           {target.attachment ? <>Attached: <b>{target.attachment}</b> Your Drive resume link stays in the text.</> : "Attach a résumé PDF to this job before sending."}
         </p>

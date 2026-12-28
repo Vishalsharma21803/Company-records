@@ -6,6 +6,7 @@ import { isAppliedStage } from "@/lib/stages";
 import { useAlumniLabel } from "./Me";
 import { Shell } from "./Shell";
 import { AddJobModal } from "./AddJobModal";
+import { EmailBodyPreview } from "./EmailBodyPreview";
 import { SendAllEmailsDialog } from "./SendAllEmailsDialog";
 import { SendEmailDialog, type SendTarget } from "./SendEmailDialog";
 import { LinkedInOutreach } from "./LinkedInOutreach";
@@ -218,7 +219,7 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
                 {isOpen && (
                   <div className="mt-2 space-y-2 border-t border-slate-100 pt-2 text-sm" data-testid="item-detail">
                     {(p.evidence || p.reason) && <p className="text-xs italic text-slate-500">{p.evidence || p.reason}</p>}
-                    {p.email && p.message && <div className="rounded-lg bg-slate-50 px-3 py-2"><p className="text-[11px] font-semibold uppercase text-slate-500">Email to {p.email} · {p.email_status ?? "unverified"}</p><p className="whitespace-pre-wrap">{p.message}</p></div>}
+                    {p.email && p.message && <div className="rounded-lg bg-slate-50 px-3 py-2" data-testid="email-draft-preview"><p className="text-[11px] font-semibold uppercase text-slate-500">Email to {p.email} · {p.email_status ?? "unverified"}</p><EmailBodyPreview text={p.message} /></div>}
                     <div className="flex flex-wrap gap-3 text-xs">
                       {p.job_url && <a href={p.job_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-indigo-700 hover:underline">Job listing<ExternalLink className="size-3" /></a>}
                       {p.first_email_at && <span className="inline-flex items-center gap-1 text-slate-500"><Send className="size-3" />Emailed {fmtDate(p.first_email_at)}</span>}
