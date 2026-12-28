@@ -160,3 +160,50 @@ test("F5 Single-click sidebar navigation works reliably across every top-level m
     await expect(sidebar.getByRole("link", { name: label, exact: true })).toHaveAttribute("aria-current", "page");
   }
 });
+
+test("F6 Zero background RSC prefetch storm on Outreach and crash-free hard reloads across all 6 routes", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (e) => pageErrors.push(e.message));
+  const rscPrefetches: string[] = [];
+  page.on("request", (req) => {
+    const url = req.url();
+    if ((url.includes("_rsc=") || req.headers()["rsc"] === "1") && req.headers()["next-router-prefetch"] === "1") {
+      rscPrefetches.push(new URL(url).pathname);
+    }
+  });
+
+  await login(page);
+  await page.goto("/outreach");
+  await hydrated(page);
+  await page.waitForTimeout(800);
+  // None of the other 5 heavy force-dynamic routes should be prefetched in the background.
+  const otherRoutes = rscPrefetches.filter((p) => p !== "/outreach");
+  expect(otherRoutes, `Unexpected background RSC prefetches on /outreach: ${otherRoutes.join(", ")}`).toEqual([]);
+
+  // Hard reload every top-level route and assert zero uncaught client exceptions or Application error screens.
+  for (const route of ["/", "/board", "/inbox", "/outreach", "/sources", "/settings"]) {
+    await page.goto(route);
+    await page.reload();
+    await hydrated(page);
+    await expect(page.locator("body")).not.toContainText("Application error: a client-side exception");
+  }
+  expect(pageErrors, `Client pageerrors during hard reloads: ${pageErrors.join("; ")}`).toEqual([]);
+});
+
+test("F7 Restricted localStorage and corrupt theme value never crash page hydration", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (e) => pageErrors.push(e.message));
+  await page.addInitScript(() => {
+    const throwSec = () => { throw new DOMException("Storage blocked", "SecurityError"); };
+    Storage.prototype.getItem = throwSec;
+    Storage.prototype.setItem = throwSec;
+  });
+  await login(page);
+  await page.goto("/");
+  await hydrated(page);
+  await expect(page.getByTestId("apply-stats")).toBeVisible();
+  await page.goto("/outreach");
+  await hydrated(page);
+  await expect(page.getByTestId("outreach-page")).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});

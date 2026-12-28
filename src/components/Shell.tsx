@@ -30,8 +30,9 @@ export function Shell({ children, onAdd, slackThread, fullHeight = false }: { ch
   const [pendingHref, setPendingHref] = useState<string | null>(null);
   useEffect(() => {
     setReady(true);
-    triggerInitialReloadSync();
-  }, []);
+    // Avoid firing background IMAP + DB-lock sync while on Outreach sending emails.
+    if (path !== "/outreach") triggerInitialReloadSync();
+  }, [path]);
   useEffect(() => {
     setPendingHref(null);
   }, [path]);

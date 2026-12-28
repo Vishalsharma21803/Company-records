@@ -4,7 +4,10 @@ import { BarChart3, ChevronDown, TrendingDown, TrendingUp } from "lucide-react";
 import { cx, todayIST } from "./ui";
 import type { JobRow } from "./useJobs";
 
-const istDay = (iso: string) => new Date(Date.parse(iso) + 5.5 * 36e5).toISOString().slice(0, 10);
+const istDay = (iso: string) => {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? new Date(t + 5.5 * 36e5).toISOString().slice(0, 10) : "";
+};
 const shift = (day: string, n: number) => new Date(Date.parse(day) + n * 864e5).toISOString().slice(0, 10);
 const OUTCOMES = [
   { key: "applied", label: "Waiting", color: "bg-sky-400" },
@@ -19,8 +22,19 @@ const OUTCOMES = [
 export function ApplyStats({ jobs }: { jobs: JobRow[] }) {
   const [open, setOpen] = useState(true);
   const [allPlatforms, setAllPlatforms] = useState(false);
-  useEffect(() => { const saved = localStorage.getItem("applyStatsOpen"); setOpen(saved ? saved === "1" : window.innerWidth >= 640); }, []);
-  const toggle = () => { setOpen(!open); localStorage.setItem("applyStatsOpen", open ? "0" : "1"); };
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("applyStatsOpen");
+      setOpen(saved ? saved === "1" : window.innerWidth >= 640);
+    } catch {
+      setOpen(window.innerWidth >= 640);
+    }
+  }, []);
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    try { localStorage.setItem("applyStatsOpen", next ? "1" : "0"); } catch { /* ignore */ }
+  };
   const s = useMemo(() => {
     const today = todayIST();
     const applied = jobs.filter((j) => j.applied_at);

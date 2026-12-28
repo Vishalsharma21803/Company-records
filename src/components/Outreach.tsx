@@ -40,7 +40,14 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
   const [sending, setSending] = useState<SendTarget | null>(null);
   const [sendingAll, setSendingAll] = useState(false);
   const [adding, setAdding] = useState(false);
-  async function reload() { const r = await fetch("/api/outreach", { cache: "no-store" }); if (r.ok) setQ(await r.json()); }
+  async function reload() {
+    try {
+      const r = await fetch("/api/outreach", { cache: "no-store" });
+      if (r.ok) setQ(await r.json());
+    } catch {
+      /* keep current queue state if background refresh drops */
+    }
+  }
   async function setStatus(ids: string[], status: string, msg: string) {
     const r = await fetch("/api/outreach/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids, status }) });
     if (!r.ok) { toast("Couldn't update", false); return; }

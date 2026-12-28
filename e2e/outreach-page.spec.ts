@@ -530,12 +530,97 @@ test("P13 Clickable email links render in Outreach preview, Send dialog, HTML pa
     await expect(dlg.getByTestId("send-now")).toBeEnabled();
     await page.unroute("**/api/outreach/send");
 
+    // Verify HTTP 504 HTML gateway error also stops spinner cleanly and displays HTTP status.
+    await page.route("**/api/outreach/send", (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({ status: 504, contentType: "text/html", body: "<html>Gateway Timeout</html>" })
+        : route.continue(),
+    );
+    await dlg.getByTestId("send-now").click();
+    await expect(dlg.getByTestId("send-error")).toContainText("HTTP 504");
+    await expect(dlg.getByTestId("send-now")).toBeEnabled();
+    await page.unroute("**/api/outreach/send");
+
     await dlg.getByRole("button", { name: "Cancel" }).click();
   } finally {
     if (createdJobId) {
       await sql`delete from outreach_emails where job_id = ${createdJobId}`;
       await sql`delete from referrals where job_id = ${createdJobId}`;
       await sql`delete from jobs where id = ${createdJobId}`;
+    }
+    await sql.end();
+  }
+});
+
+test("P14 Dropped response after server delivery reconciles via GET /api/outreach/send in both single and bulk send without vanishing rows", async ({ page }) => {
+  const sql = db();
+  const createdJobIds: string[] = [];
+  try {
+    const [{ company_id }] = await sql`select company_id from jobs limit 1`;
+    const [j1] = await sql`insert into jobs(company_id, title, stage, applied_at, url)
+      values (${company_id}, 'Drop Reconcile Single', 'applied', now(), 'https://jobs.example/drop-single') returning id`;
+    const [j2] = await sql`insert into jobs(company_id, title, stage, applied_at, url)
+      values (${company_id}, 'Drop Reconcile Bulk A', 'applied', now(), 'https://jobs.example/drop-bulk-a') returning id`;
+    const [j3] = await sql`insert into jobs(company_id, title, stage, applied_at, url)
+      values (${company_id}, 'Drop Reconcile Bulk B', 'applied', now(), 'https://jobs.example/drop-bulk-b') returning id`;
+    createdJobIds.push(j1.id, j2.id, j3.id);
+
+    await sql`insert into referrals(job_id, kind, name, title, email, email_status, subject, message) values
+      (${j1.id}, 'referral', 'Drop Single', 'SDE-1', 'drop-single@example.com', 'verified', 'Referral Single | Vishal Sharma', 'Hi Drop Single, test.'),
+      (${j2.id}, 'referral', 'Drop Bulk One', 'SDE-1', 'drop-bulk1@example.com', 'verified', 'Referral Bulk 1 | Vishal Sharma', 'Hi Drop Bulk One, test.'),
+      (${j3.id}, 'recruiter', 'Drop Bulk Two', 'Recruiter', 'drop-bulk2@example.com', 'verified', 'Role Bulk 2 | Vishal Sharma', 'Hi Drop Bulk Two, test.')`;
+
+    await login(page);
+    await page.goto("/outreach");
+
+    // 1. Single SendEmailDialog: forward POST so server records sent, then drop response -> reconciles cleanly, closes modal, never spins forever.
+    await page.route("**/api/outreach/send", async (route) => {
+      if (route.request().method() === "POST") {
+        await route.fetch();
+        await route.abort("connectionreset");
+        return;
+      }
+      await route.continue();
+    });
+    await item(page, "Drop Single").getByTestId("send-email").click();
+    const dlg = page.getByTestId("send-dialog");
+    await dlg.getByTestId("send-now").click();
+    await expect(dlg).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: /email recorded|confirmed after connection drop/i })).toBeVisible();
+    await expect(item(page, "Drop Single")).toHaveCount(0);
+
+    // 2. Bulk SendAllEmailsDialog: drop response on first email after server delivery, succeed on second -> BOTH show sent AND stay visible after reload() finishes.
+    await page.unroute("**/api/outreach/send");
+    let postNum = 0;
+    await page.route("**/api/outreach/send", async (route) => {
+      if (route.request().method() === "POST") {
+        postNum++;
+        if (postNum === 1) {
+          await route.fetch();
+          await route.abort("connectionreset");
+          return;
+        }
+      }
+      await route.continue();
+    });
+    await page.getByLabel("Search outreach").fill("Drop Bulk");
+    await page.getByTestId("send-all-emails").click();
+    const bulkDlg = page.getByTestId("send-all-dialog");
+    await bulkDlg.getByTestId("send-all-now").click();
+    await expect(bulkDlg.getByTestId("send-all-done")).toBeVisible();
+    // Wait long enough for background reload() to complete, proving snapshotTargets keeps sent rows visible!
+    await page.waitForTimeout(800);
+    await expect(bulkDlg.getByTestId("send-all-progress")).toContainText("Finished: 2 sent");
+    await expect(bulkDlg.getByTestId("send-all-row").filter({ hasText: "Drop Bulk One" })).toHaveAttribute("data-status", "sent");
+    await expect(bulkDlg.getByTestId("send-all-row").filter({ hasText: "Drop Bulk Two" })).toHaveAttribute("data-status", "sent");
+    await bulkDlg.getByTestId("send-all-done").click();
+    await page.unroute("**/api/outreach/send");
+  } finally {
+    if (createdJobIds.length) {
+      await sql`delete from outreach_emails where job_id = any(${createdJobIds}::uuid[])`;
+      await sql`delete from referrals where job_id = any(${createdJobIds}::uuid[])`;
+      await sql`delete from events where job_id = any(${createdJobIds}::uuid[])`;
+      await sql`delete from jobs where id = any(${createdJobIds}::uuid[])`;
     }
     await sql.end();
   }
