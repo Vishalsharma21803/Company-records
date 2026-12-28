@@ -10,6 +10,7 @@ export function ReferralButton({ job, onPatch, onOpenDrawer }: {
   job: JobRow; onPatch: (refId: string, data: { status?: string }, msg?: string) => void; onOpenDrawer: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number; placeAbove: boolean } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const toast = useToast();
   const n = job.referrals.length;
@@ -17,10 +18,29 @@ export function ReferralButton({ job, onPatch, onOpenDrawer }: {
 
   useEffect(() => {
     if (!open) return;
+    const updatePos = () => {
+      const rect = ref.current?.getBoundingClientRect();
+      if (!rect) return;
+      const panelW = Math.min(352, window.innerWidth - 32);
+      const left = Math.max(16, Math.min(rect.right - panelW, window.innerWidth - panelW - 16));
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const placeAbove = spaceBelow < 260 && rect.top > spaceBelow;
+      const top = placeAbove ? Math.max(16, rect.top - 8) : Math.min(window.innerHeight - 16, rect.bottom + 8);
+      setPos({ top, left, placeAbove });
+    };
+    updatePos();
     const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
     const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", close); document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    window.addEventListener("resize", updatePos);
+    window.addEventListener("scroll", updatePos, true);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", esc);
+      window.removeEventListener("resize", updatePos);
+      window.removeEventListener("scroll", updatePos, true);
+    };
   }, [open]);
 
   return (
@@ -29,8 +49,13 @@ export function ReferralButton({ job, onPatch, onOpenDrawer }: {
         className={cx(n === 0 && "text-slate-400", sent && "ring-emerald-300 text-emerald-700")} title={n ? `${n} referral contact${n > 1 ? "s" : ""}` : "No referral contact yet"}>
         <UserRound className="size-3.5" />{n ? n : "–"}
       </Button>
-      {open && (
-        <div role="dialog" aria-label="Referral contacts" className="animate-fade-in absolute right-0 z-40 mt-2 w-[22rem] max-w-[calc(100vw-2rem)] rounded-xl bg-white shadow-xl ring-1 ring-slate-200 p-3 text-left">
+      {open && pos && (
+        <div
+          role="dialog"
+          aria-label="Referral contacts"
+          style={{ top: pos.top, left: pos.left, transform: pos.placeAbove ? "translateY(-100%)" : undefined }}
+          className="animate-fade-in fixed z-50 w-[22rem] max-w-[calc(100vw-2rem)] rounded-xl bg-white shadow-xl ring-1 ring-slate-200 p-3 text-left"
+        >
           <div className="flex items-center justify-between mb-2">
             <p className="text-sm font-semibold">Outreach at {job.company}</p>
             <button onClick={() => setOpen(false)} className="p-1 rounded hover:bg-slate-100" aria-label="Close"><X className="size-4" /></button>
