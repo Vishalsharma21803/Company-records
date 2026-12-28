@@ -11,6 +11,7 @@ import { SendAllEmailsDialog } from "./SendAllEmailsDialog";
 import { SendEmailDialog, type SendTarget } from "./SendEmailDialog";
 import { LinkedInOutreach } from "./LinkedInOutreach";
 import { LiveSendingSwitch } from "./LiveSendingSwitch";
+import { EmailContactDrawer } from "./OutreachContactDrawer";
 import { PriorityBadge, PrioritySelect, type PriorityFilter } from "./OutreachPriority";
 import { Button, cx, fmtDate, inputCls, useToast } from "./ui-extra";
 
@@ -37,6 +38,7 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
   const [channel, setChannel] = useState<"email" | "linkedin">("email");
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [drawerKey, setDrawerKey] = useState<string | null>(null);
   const [sending, setSending] = useState<SendTarget | null>(null);
   const [sendingAll, setSendingAll] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -49,8 +51,8 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
     }
   }
   async function setStatus(ids: string[], status: string, msg: string) {
-    const r = await fetch("/api/outreach/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids, status }) });
-    if (!r.ok) { toast("Couldn't update", false); return; }
+    const r = await fetch("/api/outreach/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids, status }) }).catch(() => null);
+    if (!r?.ok) { toast("Couldn't update", false); return; }
     toast(msg); await reload();
   }
   const shown = useMemo(() => q.items.filter((i) => {
@@ -124,8 +126,8 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
           {channel === "email" && <LiveSendingSwitch compact initial={{ live_switch: q.live_switch, mode: q.mode, live_blocker: q.live_blocker }} onChange={(d) => setQ({ ...q, mode: d.mode, live_switch: d.live_switch, live_blocker: d.live_blocker })} />}
         </header>
         <div role="group" aria-label="Outreach channel" className="inline-flex gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
-          <Button size="sm" variant={channel === "email" ? "primary" : "ghost"} aria-pressed={channel === "email"} onClick={() => setChannel("email")}><Mail className="size-4" />Email</Button>
-          <Button size="sm" variant={channel === "linkedin" ? "primary" : "ghost"} aria-pressed={channel === "linkedin"} onClick={() => setChannel("linkedin")}><UsersRound className="size-4" />LinkedIn</Button>
+          <Button size="sm" variant={channel === "email" ? "primary" : "ghost"} aria-pressed={channel === "email"} onClick={() => { setChannel("email"); setDrawerKey(null); }}><Mail className="size-4" />Email</Button>
+          <Button size="sm" variant={channel === "linkedin" ? "primary" : "ghost"} aria-pressed={channel === "linkedin"} onClick={() => { setChannel("linkedin"); setDrawerKey(null); }}><UsersRound className="size-4" />LinkedIn</Button>
         </div>
         {channel === "linkedin" ? <LinkedInOutreach items={q.linkedin} reload={reload} /> : <section aria-label="Email outreach" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -170,11 +172,12 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
             const canEmailFirst = !!p.email && i.state === "to_send" && !p.job_emailed_by;
             const canFollowup = !!p.email && i.state === "followup" && !!p.first_email_at;
             return (
-              <li key={i.key} className="rounded-xl border border-slate-200 bg-white p-3" data-testid="outreach-item" data-state={i.state} data-kind={i.kind}>
+              <li key={i.key} onClick={() => { if (!window.getSelection()?.toString()) setDrawerKey(i.key); }} className={cx("cursor-pointer rounded-xl border bg-white p-3 transition hover:border-slate-300 hover:shadow-sm", drawerKey === i.key ? "border-indigo-400 ring-1 ring-indigo-300" : "border-slate-200")} data-testid="outreach-item" data-state={i.state} data-kind={i.kind}>
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="flex flex-wrap items-center gap-1.5 font-semibold">
-                      <UserRound className="size-4 text-slate-400" />{p.name}
+                      <UserRound className="size-4 text-slate-400" />
+                      <button type="button" onClick={(e) => { e.stopPropagation(); setDrawerKey(i.key); }} className="cursor-pointer text-left hover:underline">{p.name}</button>
                       <PriorityBadge priority={i.priority} />
                       <span className="rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600 ring-1 ring-slate-200">{KIND[i.kind] ?? i.kind}</span>
                       {p.is_alumni && <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800 ring-1 ring-amber-200">{alumniLabel}</span>}
@@ -195,7 +198,7 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
                               {applied ? `${stageLabel}${j.applied_at ? ` · ${fmtDate(j.applied_at)}` : ""}` : `Not applied yet · ${stageLabel}`}
                             </span>
                             {j.url && (
-                              <a href={j.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-indigo-700 hover:underline">
+                              <a href={j.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="inline-flex items-center gap-0.5 text-indigo-700 hover:underline">
                                 {applied ? "Job" : "Apply first"}<ExternalLink className="size-3" />
                               </a>
                             )}
@@ -207,7 +210,7 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
                     {i.state === "waiting" && p.followup_at && <p className="mt-1 text-xs text-slate-500">Sent {p.sent_at ? fmtDate(p.sent_at) : ""} · follow up {fmtDate(p.followup_at)}</p>}
                     {p.job_emailed_by && i.state === "to_send" && <p className="mt-1 text-xs text-slate-500" data-testid="job-emailed">Already emailed {p.job_emailed_by} about this job.</p>}
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                     {canEmailFirst && <Button size="sm" variant="primary" data-testid="send-email" onClick={() => setSending({ referral_id: p.id, kind: "first", name: p.name, email: p.email!, email_status: p.email_status,
                       subject: p.subject || `Application for ${p.job_title} – ${sender}`, body: p.message || "", attachment: p.resume_filename, company: p.company, job_title: p.job_title,
                       job_stage: p.stage, applied_at: p.applied_at, job_url: p.job_url })}><Mail className="size-3.5" />Send email</Button>}
@@ -224,7 +227,7 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
                   </div>
                 </div>
                 {isOpen && (
-                  <div className="mt-2 space-y-2 border-t border-slate-100 pt-2 text-sm" data-testid="item-detail">
+                  <div className="mt-2 space-y-2 border-t border-slate-100 pt-2 text-sm" data-testid="item-detail" onClick={(e) => e.stopPropagation()}>
                     {(p.evidence || p.reason) && <p className="text-xs italic text-slate-500">{p.evidence || p.reason}</p>}
                     {p.email && p.message && <div className="rounded-lg bg-slate-50 px-3 py-2" data-testid="email-draft-preview"><p className="text-[11px] font-semibold uppercase text-slate-500">Email to {p.email} · {p.email_status ?? "unverified"}</p><EmailBodyPreview text={p.message} /></div>}
                     <div className="flex flex-wrap gap-3 text-xs">
@@ -239,6 +242,36 @@ export function OutreachPage({ initial, slackThread, resumeLink, sender }: { ini
         </ul>
         </section>}
       </div>
+      {(() => {
+        const drawerItem = drawerKey ? q.items.find((it) => it.key === drawerKey) ?? null : null;
+        if (!drawerItem) return null;
+        const p = drawerItem.primary;
+        const canEmailFirst = !!p.email && drawerItem.state === "to_send" && !p.job_emailed_by;
+        const canFollowup = !!p.email && drawerItem.state === "followup" && !!p.first_email_at;
+        return (
+          <EmailContactDrawer
+            item={drawerItem}
+            onClose={() => setDrawerKey(null)}
+            onSetStatus={setStatus}
+            onSendEmail={canEmailFirst ? () => {
+              setDrawerKey(null);
+              setSending({
+                referral_id: p.id, kind: "first", name: p.name, email: p.email!, email_status: p.email_status,
+                subject: p.subject || `Application for ${p.job_title} – ${sender}`, body: p.message || "", attachment: p.resume_filename,
+                company: p.company, job_title: p.job_title, job_stage: p.stage, applied_at: p.applied_at, job_url: p.job_url,
+              });
+            } : undefined}
+            onSendFollowup={canFollowup ? () => {
+              setDrawerKey(null);
+              setSending({
+                referral_id: p.id, kind: "followup", name: p.name, email: p.email!, email_status: p.email_status,
+                subject: `Re: ${p.subject || `Application for ${p.job_title}`}`, body: followupBody(drawerItem, resumeLink, sender),
+                attachment: p.resume_filename, company: p.company, job_title: p.job_title, job_stage: p.stage, applied_at: p.applied_at, job_url: p.job_url,
+              });
+            } : undefined}
+          />
+        );
+      })()}
       {sending && <SendEmailDialog target={sending} mode={q.mode} sentToday={q.sent_today} cap={q.cap} onClose={() => setSending(null)} onSent={() => reload()} />}
       {sendingAll && (
         <SendAllEmailsDialog

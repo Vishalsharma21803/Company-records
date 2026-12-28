@@ -10,7 +10,7 @@ export function ReferralButton({ job, onPatch, onOpenDrawer }: {
   job: JobRow; onPatch: (refId: string, data: { status?: string }, msg?: string) => void; onOpenDrawer: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number; placeAbove: boolean } | null>(null);
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const toast = useToast();
   const n = job.referrals.length;
@@ -25,8 +25,8 @@ export function ReferralButton({ job, onPatch, onOpenDrawer }: {
       const left = Math.max(16, Math.min(rect.right - panelW, window.innerWidth - panelW - 16));
       const spaceBelow = window.innerHeight - rect.bottom;
       const placeAbove = spaceBelow < 260 && rect.top > spaceBelow;
-      const top = placeAbove ? Math.max(16, rect.top - 8) : Math.min(window.innerHeight - 16, rect.bottom + 8);
-      setPos({ top, left, placeAbove });
+      // Anchor with top/bottom, not a transform: the fade-in animation would override it for 150ms.
+      setPos(placeAbove ? { bottom: window.innerHeight - rect.top + 8, left } : { top: rect.bottom + 8, left });
     };
     updatePos();
     const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
@@ -53,7 +53,7 @@ export function ReferralButton({ job, onPatch, onOpenDrawer }: {
         <div
           role="dialog"
           aria-label="Referral contacts"
-          style={{ top: pos.top, left: pos.left, transform: pos.placeAbove ? "translateY(-100%)" : undefined }}
+          style={pos}
           className="animate-fade-in fixed z-50 w-[22rem] max-w-[calc(100vw-2rem)] rounded-xl bg-white shadow-xl ring-1 ring-slate-200 p-3 text-left"
         >
           <div className="flex items-center justify-between mb-2">

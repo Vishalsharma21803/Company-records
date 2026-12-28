@@ -283,7 +283,7 @@ export function Shell({ children, onAdd, slackThread, fullHeight = false }: { ch
 
   return (
     <div
-      className={cx("workspace-shell lg:grid lg:grid-cols-[var(--sidebar-width,204px)_minmax(0,1fr)]", fullHeight ? "h-dvh overflow-hidden" : "min-h-screen")}
+      className={cx("workspace-shell lg:grid lg:grid-cols-[var(--sidebar-width,236px)_minmax(0,1fr)]", fullHeight ? "h-dvh overflow-hidden" : "min-h-screen")}
       data-hydrated={ready ? "1" : undefined}
     >
       <aside

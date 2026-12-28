@@ -25,7 +25,7 @@ export function RouteLoading() {
     );
   }
   return (
-    <div className="workspace-shell min-h-screen lg:grid lg:grid-cols-[var(--sidebar-width,204px)_minmax(0,1fr)]" data-testid="route-loading">
+    <div className="workspace-shell min-h-screen lg:grid lg:grid-cols-[var(--sidebar-width,236px)_minmax(0,1fr)]" data-testid="route-loading">
       <aside className="workspace-sidebar sticky top-0 z-[31] hidden h-dvh flex-col border-r lg:flex" aria-label="Workspace sidebar">
         <div className="workspace-sidebar-inner flex min-h-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto p-3">
           <div className="workspace-sidebar-head flex items-center px-2 pt-2">{wordmark(true)}</div>

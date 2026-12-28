@@ -1,5 +1,5 @@
 export const SIDEBAR_STORAGE_KEY = "workspace_sidebar";
-export const SIDEBAR_DEFAULT_WIDTH = 204; // 12.75rem
+export const SIDEBAR_DEFAULT_WIDTH = 236; // fits "Company Records" without cutting it off
 export const SIDEBAR_MIN_WIDTH = 160;
 export const SIDEBAR_MAX_WIDTH = 360;
 export const SIDEBAR_COLLAPSED_WIDTH = 64; // 4rem icon rail

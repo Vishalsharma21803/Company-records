@@ -228,7 +228,7 @@ export function SettingsPage({ slackThread, owner, username }: { slackThread?: s
       </section>
       {owner ? <><ConnectAI /><RulesSettings /><PeopleSettings /></> : <PasswordSettings username={username} />}
     </div>
-    {dirty && <div data-testid="settings-save-bar" className="workspace-sidebar-offset fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:px-6 lg:left-[var(--sidebar-width,204px)]">
+    {dirty && <div data-testid="settings-save-bar" className="workspace-sidebar-offset fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:px-6 lg:left-[var(--sidebar-width,236px)]">
       <div className="flex w-full items-center justify-end gap-2"><span className="text-sm text-slate-500">Unsaved changes</span>
         <Button onClick={() => { setProfile(d.profile); setProfileRevision((v) => v + 1); }}>Discard</Button>
         <Button variant="primary" data-testid="profile-save" disabled={busy !== ""} onClick={() => save({ profile }, "Details saved")}><CheckCircle2 className="size-4" />Save details</Button></div>

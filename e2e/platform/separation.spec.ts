@@ -16,7 +16,7 @@ test("every route and page is tied to a signed-in user", () => {
     expect(s, `${f} exports an unwrapped handler`).not.toMatch(/export async function (GET|POST|PUT|PATCH|DELETE)/);
     for (const m of s.matchAll(/export const (GET|POST|PUT|PATCH|DELETE) = (.*)/g)) expect(m[2], f).toMatch(/^with(User|Extension|Plugin)\(|^\(\) => new Response\(null/);
   }
-  for (const f of files("src/app/**/page.tsx").concat(["src/app/page.tsx"])) if (!/login|signup/.test(f)) expect(readFileSync(f, "utf8"), f).toContain("export default userPage(");
+  for (const f of files("src/app/**/page.tsx").concat(["src/app/(home)/page.tsx"])) if (!/login|signup/.test(f)) expect(readFileSync(f, "utf8"), f).toContain("export default userPage(");
 });
 test("the owner's server keys are read only where the owner is checked, and no result is shared in memory", () => {
   const allowed: Record<string, string[]> = { "src/lib/mail-account.ts": ["GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"], "src/lib/user-page.tsx": ["SLACK_THREAD_URL"], "src/lib/platform.ts": ["APP_USERNAME"], "src/lib/dot-queue.ts": ["DOT_QUEUE_SECRET"], "src/lib/session-response.ts": ["NODE_ENV", "INSECURE_COOKIE"],

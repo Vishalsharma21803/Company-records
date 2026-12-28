@@ -26,7 +26,8 @@ test("S1 Sidebar stretches, compresses, clamps to min/max, resets on double-clic
   await login(page);
   await hydrated(page);
 
-  expect(await sidebarWidth(page)).toBe(204);
+  expect(await sidebarWidth(page)).toBe(236);
+  expect(await page.getByTestId("workspace-sidebar").getByText("Company Records").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 
   // Stretch to ~320px
   await dragResizerTo(page, 320);
@@ -59,7 +60,7 @@ test("S1 Sidebar stretches, compresses, clamps to min/max, resets on double-clic
 
   // Double-click resizer resets back to 204px
   await page.getByTestId("sidebar-resizer").dblclick();
-  await expect.poll(() => sidebarWidth(page)).toBe(204);
+  await expect.poll(() => sidebarWidth(page)).toBe(236);
 
   // Resizing attribute is cleanly cleared after drag ends
   expect(await page.evaluate(() => document.documentElement.dataset.sidebarResizing ?? "")).toBe("");
