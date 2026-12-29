@@ -4,7 +4,7 @@ import { AlertTriangle, Radar } from "lucide-react";
 import { PLUGIN_SOURCES, BOARDS, BOARD_LABEL, EXTRA_LABEL, EXTRA_SOURCES, PROVIDER_NAME, boardProvider, type Board, type ScraperHealth, type ScraperSettings } from "@/lib/scraper-settings";
 import { Button, cx, inputCls } from "./ui";
 
-const fmtTime = (iso?: string) => (iso ? new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+const fmtTime = (iso?: string) => (iso ? new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) : "");
 const bdLabel = (st?: string) => (!st ? "Not checked yet" : st === "active" ? "Active" : st === "suspended" ? "Suspended (credit used up)" : st === "no key" ? "No key on the dot computer" : st);
 const money = (v?: number) => (v == null ? "Not checked yet" : `$${v.toFixed(2)} left`);
 

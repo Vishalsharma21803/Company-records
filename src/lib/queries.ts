@@ -24,6 +24,13 @@ export type JobRow = {
   ready_fit_tier: number;
 };
 
+export type InboxJobOption = {
+  id: string;
+  company: string;
+  title: string;
+  archived: boolean;
+};
+
 /** How well a job fits the signed-in user: the owner by his stack, everyone else by their own search rules. */
 export function fitTierFor(searchRules: unknown) {
   const rules = tenant().owner ? null : mergeRules(searchRules);
@@ -31,7 +38,22 @@ export function fitTierFor(searchRules: unknown) {
   return (job: Parameters<typeof readyFitTier>[0], experience: string) => readyFitTier(job, rules ? rules.experience_total_months / 12 : candidateYears(experience), own);
 }
 
-export async function listJobs(): Promise<JobRow[]> {
+/** Lightweight job list for Inbox linking dropdown (~97% smaller than listJobs()). */
+export async function listInboxJobs(): Promise<InboxJobOption[]> {
+  const rows = await sql`
+    select j.id, coalesce(c.name, '—') as company, j.title, j.archived
+    from jobs j
+    left join companies c on c.id = j.company_id
+    order by j.archived, coalesce(j.priority, 9), j.created_at desc`;
+  return rows.map((r) => ({
+    id: String(r.id),
+    company: String(r.company),
+    title: String(r.title),
+    archived: Boolean(r.archived),
+  }));
+}
+
+async function queryJobRows(onlyId?: string): Promise<JobRow[]> {
   const rows = await sql`
     with cfg as (
       select
@@ -45,7 +67,7 @@ export async function listJobs(): Promise<JobRow[]> {
         json_agg(json_build_object(
           'id', r.id, 'label', r.label, 'filename', r.filename, 'created_at', r.created_at,
           'base_score', r.base_score, 'tailored_score', r.tailored_score, 'reviewer_decision', r.reviewer_decision,
-          'report', r.report,
+          'report', ${onlyId ? sql`r.report` : sql`null`},
           'change_note',
           case when coalesce(r.report,'') like '%**What changed:** %' then nullif(split_part(split_part(r.report, '**What changed:** ', 2), E'\n', 1),'')
           when r.label ilike 'Tailored resume%' then nullif(split_part(split_part(coalesce(r.report,''), '**Draft changes:** ', 2), E'\n', 1),'')
@@ -56,7 +78,7 @@ export async function listJobs(): Promise<JobRow[]> {
           end
         ) order by r.created_at desc) as resumes
       from resumes r
-      where r.job_id is not null and r.is_current
+      where r.job_id is not null and r.is_current ${onlyId ? sql`and r.job_id = ${onlyId}` : sql``}
       group by r.job_id
     ),
     referrals_by_job as (
@@ -68,6 +90,7 @@ export async function listJobs(): Promise<JobRow[]> {
           'followup_at', to_char(f.followup_at, 'YYYY-MM-DD'), 'linkedin_message', f.linkedin_message, 'connect_note', f.connect_note, 'hook', f.hook
         ) order by case f.kind when 'referral' then 0 when 'recruiter' then 1 when 'hiring_manager' then 2 when 'post_author' then 3 else 4 end, f.created_at) as referrals
       from referrals f
+      ${onlyId ? sql`where f.job_id = ${onlyId}` : sql``}
       group by f.job_id
     ),
     emails_by_job as (
@@ -75,7 +98,7 @@ export async function listJobs(): Promise<JobRow[]> {
         count(*) filter (where e.category = 'action' and e.done_at is null)::int as new_emails,
         count(*)::int as email_count
       from emails e
-      where e.job_id is not null
+      where e.job_id is not null ${onlyId ? sql`and e.job_id = ${onlyId}` : sql``}
       group by e.job_id
     )
     select j.id, coalesce(c.name, '—') as company, j.company_id, j.title, j.platform, j.url, j.apply_url, j.location, j.work_mode,
@@ -97,6 +120,7 @@ export async function listJobs(): Promise<JobRow[]> {
     left join resumes_by_job rbj on rbj.job_id = j.id
     left join referrals_by_job fbj on fbj.job_id = j.id
     left join emails_by_job ebj on ebj.job_id = j.id
+    ${onlyId ? sql`where j.id = ${onlyId}` : sql``}
     order by j.archived, coalesce(j.priority, 9), j.created_at desc`;
   const tierOf = fitTierFor(rows[0]?.search_rules);
   return rows.map((r) => {
@@ -109,12 +133,26 @@ export async function listJobs(): Promise<JobRow[]> {
   }) as unknown as JobRow[];
 }
 
+export async function listJobs(): Promise<JobRow[]> {
+  return queryJobRows();
+}
+
+export async function getJobRow(id: string): Promise<JobRow | null> {
+  const rows = await queryJobRows(id);
+  return rows[0] ?? null;
+}
+
 export async function getJobDetail(id: string) {
   const [job] = await sql`select j.id, j.jd_text from jobs j where j.id = ${id}`;
   if (!job) return null;
-  const emails = await sql`select id, from_addr, from_name, subject, snippet, received_at, kind, needs_review, category, summary, due_text, action_link, done_at from emails where job_id = ${id} and coalesce(category,'') <> 'noise' order by received_at desc nulls last`;
-  const events = await sql`select id::text, actor, type, detail, created_at from events where job_id = ${id} order by created_at desc limit 100`;
-  return { jd_text: job.jd_text as string | null, emails, events };
+  const [emails, events, resumeRows] = await Promise.all([
+    sql`select id, from_addr, from_name, subject, snippet, received_at, kind, needs_review, category, summary, due_text, action_link, done_at from emails where job_id = ${id} and coalesce(category,'') <> 'noise' order by received_at desc nulls last`,
+    sql`select id::text, actor, type, detail, created_at from events where job_id = ${id} order by created_at desc limit 100`,
+    sql`select id, report from resumes where job_id = ${id} and is_current`,
+  ]);
+  const resume_reports: Record<string, string | null> = {};
+  for (const r of resumeRows) resume_reports[String(r.id)] = (r.report as string | null) ?? null;
+  return { jd_text: job.jd_text as string | null, emails, events, resume_reports };
 }
 
 export async function unmatchedEmails() {

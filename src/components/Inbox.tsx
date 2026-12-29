@@ -7,8 +7,9 @@ import { AddJobModal } from "./AddJobModal";
 import { Drawer } from "./Drawer";
 import { useMe } from "./Me";
 import { Shell } from "./Shell";
-import { Button, cx } from "./ui";
-import { useJobs, type JobRow } from "./useJobs";
+import { Button, cx, dateKeyIST, todayIST, useToast } from "./ui";
+import type { InboxJobOption, JobRow } from "@/lib/queries";
+import { fetchWithRetry } from "@/lib/fetch-retry";
 import { gmailLink } from "@/lib/gmail-link";
 import { subscribeGmailSync, triggerGmailSync, type SyncOutcome } from "@/lib/gmail-sync-client";
 
@@ -37,32 +38,37 @@ const CAT: Record<Category,{ label:string; tone:string }> = {
 const inTab = (m:Mail, t:InboxTab) => t === "all" ? m.category !== "noise" : t === "done" ? m.category === "action" && Boolean(m.done_at)
   : t === "action" ? m.category === "action" && !m.done_at : m.category === t;
 
+const IST = "Asia/Kolkata";
 const sender = (m:{from_name:string|null; from_addr:string|null}) => m.from_name?.trim() || m.from_addr?.split("@")[0] || "Unknown sender";
 function shortTime(d:string|null) {
   if (!d) return "";
-  const t = new Date(d), now = new Date();
-  if (t.toDateString() === now.toDateString()) return t.toLocaleTimeString("en-IN", { hour:"2-digit", minute:"2-digit" });
-  return t.toLocaleDateString("en-IN", { day:"numeric", month:"short", ...(t.getFullYear() !== now.getFullYear() ? { year:"numeric" } : {}) });
+  const t = new Date(d);
+  const today = todayIST(), dk = dateKeyIST(d);
+  if (dk && dk === today) return t.toLocaleTimeString("en-IN", { hour:"2-digit", minute:"2-digit", timeZone: IST });
+  return t.toLocaleDateString("en-IN", { day:"numeric", month:"short", timeZone: IST, ...(dk && dk.slice(0, 4) !== today.slice(0, 4) ? { year:"numeric" } : {}) });
 }
 function fullTime(d:string|null) {
   if (!d) return "Date unknown";
   const t = new Date(d), mins = Math.round((Date.now() - t.getTime()) / 60000);
   const ago = mins < 60 ? `${Math.max(mins,1)} min ago` : mins < 1440 ? `${Math.round(mins/60)} h ago` : `${Math.round(mins/1440)} days ago`;
-  return `${t.toLocaleString("en-IN", { weekday:"short", day:"numeric", month:"short", year:"numeric", hour:"2-digit", minute:"2-digit" })} (${ago})`;
+  return `${t.toLocaleString("en-IN", { weekday:"short", day:"numeric", month:"short", year:"numeric", hour:"2-digit", minute:"2-digit", timeZone: IST })} (${ago})`;
 }
 function Avatar({ name }:{ name:string }) {
   const hue = [...name].reduce((a,c)=>a+c.charCodeAt(0),0) % 360;
   return <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full text-sm font-semibold text-white" style={{ background:`hsl(${hue} 55% 45%)` }}>{name.slice(0,1).toUpperCase()}</span>;
 }
 
-export function InboxPage({ initial, slackThread, gmailAccount }: { initial: JobRow[]; slackThread?: string; gmailAccount?: string }) {
-  const { jobs, reload, patchJob, patchReferral } = useJobs(initial);
+export function InboxPage({ initial, slackThread, gmailAccount }: { initial: InboxJobOption[]; slackThread?: string; gmailAccount?: string }) {
+  const toast = useToast();
+  const [jobOptions, setJobOptions] = useState<InboxJobOption[]>(initial);
+  const [openJob, setOpenJob] = useState<JobRow | null>(null);
   const params = useSearchParams(); const router = useRouter();
   const urlTab = params.get("tab") as InboxTab | null;
   const { owner } = useMe();
   const [tab,setTab]=useState<InboxTab>(urlTab && TABS.some((t)=>t.key===urlTab) ? urlTab : "action");
   const [selected,setSelected]=useState<string|null>(params.get("id"));
   const [data,setData]=useState<InboxData|null>(null);
+  const [loadingList,setLoadingList]=useState(true);
   const [busy,setBusy]=useState("");
   const [syncing,setSyncing]=useState(false);
   const [error,setError]=useState("");
@@ -70,16 +76,91 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
   const seenOutcome=useRef<SyncOutcome | null>(null);
   const [query,setQuery]=useState("");
   const [unlinkedOnly,setUnlinkedOnly]=useState(false);
-  const [openJob,setOpenJob]=useState<string|null>(null);
   const [adding,setAdding]=useState(false);
+
+  const loadJobById = useCallback(async (id: string) => {
+    try {
+      const r = await fetchWithRetry(`/api/jobs/${id}?full=1`, { cache: "no-store" });
+      if (r.status === 401) { window.location.href = "/login"; return null; }
+      if (!r.ok) { toast("Couldn’t load job details.", false); return null; }
+      const d = await r.json();
+      if (d?.job) {
+        const j = d.job as JobRow;
+        setOpenJob(j);
+        setJobOptions((prev) => prev.some((x) => x.id === j.id)
+          ? prev.map((x) => (x.id === j.id ? { id: j.id, company: j.company, title: j.title, archived: j.archived } : x))
+          : [{ id: j.id, company: j.company, title: j.title, archived: j.archived }, ...prev]);
+        return j;
+      }
+      return null;
+    } catch {
+      toast("Network error loading job details. Please try again.", false);
+      return null;
+    }
+  }, [toast]);
+
+  const reloadOpenJob = useCallback(async () => {
+    if (openJob) await loadJobById(openJob.id);
+  }, [openJob, loadJobById]);
+
+  const patchJob = useCallback(async (id: string, changes: Partial<JobRow> & Record<string, unknown>, msg?: string) => {
+    let r: Response;
+    try {
+      r = await fetch(`/api/jobs/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) });
+    } catch {
+      toast("Network error — couldn’t save. Please try again.", false);
+      return false;
+    }
+    if (!r.ok) {
+      toast((await r.json().catch(() => ({}))).error || "Couldn’t save", false);
+      return false;
+    }
+    const res = await r.json();
+    setOpenJob((cur) => (cur && cur.id === id ? { ...cur, ...changes, ...res, updated_at: new Date().toISOString() } : cur));
+    setJobOptions((prev) => prev.map((x) => (x.id === id ? { ...x, ...(changes.title ? { title: String(changes.title) } : {}), ...(changes.archived !== undefined ? { archived: Boolean(changes.archived) } : {}) } : x)));
+    if (msg) toast(msg);
+    return true;
+  }, [toast]);
+
+  const patchReferral = useCallback(async (jobId: string, refId: string, changes: { status?: string; message?: string; subject?: string; email?: string; linkedin_message?: string; connect_note?: string }, msg?: string) => {
+    let r: Response;
+    try {
+      r = await fetch(`/api/referrals/${refId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) });
+    } catch {
+      toast("Network error — couldn’t update referral", false);
+      return;
+    }
+    if (!r.ok) { toast("Couldn’t update referral", false); return; }
+    const res = await r.json();
+    setOpenJob((cur) => (!cur || cur.id !== jobId ? cur : { ...cur, referrals: cur.referrals.map((f) => (f.id === refId ? { ...f, ...changes, sent_at: res.sent_at, followup_at: res.followup_at ?? f.followup_at } : f)) }));
+    if (msg) toast(msg);
+  }, [toast]);
+
   const refresh=useCallback(async () => {
-    const r=await fetch("/api/emails",{cache:"no-store"});
+    setLoadingList((cur) => cur || !data);
+    const r=await fetchWithRetry("/api/emails",{cache:"no-store"});
     if (r.status===401) { window.location.href="/login"; return null; }
-    if (!r.ok) throw new Error("Couldn’t load the inbox.");
-    const d:InboxData=await r.json(); setData(d); return d;
-  },[]);
-  useEffect(() => { refresh().catch(() => setError("Couldn’t load the inbox. Reload the page to try again.")); },[refresh]);
-  // Trigger Gmail check on entering Inbox and subscribe to any in-flight background sync.
+    if (!r.ok) throw new Error(`Couldn’t load the inbox (HTTP ${r.status}).`);
+    const d:InboxData=await r.json(); setData(d); setError(""); setLoadingList(false); return d;
+  },[data]);
+
+  const loadInitial = useCallback(() => {
+    setError("");
+    setLoadingList(true);
+    refresh()
+      .then(() => { triggerGmailSync({ reason: "inbox", force: true }); })
+      .catch((err) => {
+        setLoadingList(false);
+        setError(err instanceof Error && err.message.startsWith("Couldn’t") ? err.message : "Couldn’t reach the inbox (network interrupted). Click Try again.");
+      });
+  }, [refresh]);
+
+  useEffect(() => {
+    loadInitial();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Subscribe to any in-flight background Gmail sync.
   useEffect(() => {
     const unsub = subscribeGmailSync(({ syncing: s, lastOutcome }) => {
       setSyncing(s);
@@ -88,7 +169,6 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
         if (lastOutcome.ok) {
           const res = lastOutcome.result;
           refresh().catch(() => {});
-          reload().catch(() => {});
           setError("");
           setNotice(`Checked ${res.scanned} emails · ${res.inserted} new${res.filled ? ` · ${res.filled} full texts loaded` : ""}${res.cloudTriaged ? ` · ${res.cloudTriaged} read by cloud fallback` : ""}`);
         } else if (lastOutcome.manual) {
@@ -96,9 +176,8 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
         }
       }
     });
-    triggerGmailSync({ reason: "inbox" });
     return unsub;
-  }, [refresh, reload]);
+  }, [refresh]);
   const hasPending = Boolean(data?.pending);
   const triageOnline = Boolean(data?.triageOnline);
   const cloudFallbackReady = Boolean(data?.cloudFallbackReady);
@@ -174,15 +253,14 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
     return (data?.messages ?? []).filter((m)=>inTab(m,tab) && (!unlinkedOnly || !m.job_id) &&
       (!q || [m.subject,m.from_name,m.from_addr,m.snippet,m.summary,m.company].some((x)=>x?.toLowerCase().includes(q))));
   },[data,tab,query,unlinkedOnly]);
-  const active=jobs.filter((j)=>!j.archived);
-  const job=jobs.find((j)=>j.id===openJob);
+  const active=jobOptions.filter((j)=>!j.archived);
   const current=data?.messages.find((m)=>m.id===selected) ?? null;
   return <Shell onAdd={()=>setAdding(true)} slackThread={slackThread}>
     <div>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Inbox</h1>
-          <p className="text-sm text-slate-500">All Gmail inbox emails (read-only) · last check {data?.lastSync ? shortTime(data.lastSync) : "not recorded"}
+          <p className="text-sm text-slate-500" suppressHydrationWarning>All Gmail inbox emails (read-only) · last check {data?.lastSync ? shortTime(data.lastSync) : "not recorded"}
             {data?.pending ? <span className={cx("ml-2 inline-flex items-center gap-1", triageOnline || data?.cloudActive ? "text-indigo-600" : "text-amber-700")} data-testid="inbox-pending">
               {data.reviewing || data.cloudActive ? <Loader2 className="size-3 animate-spin" /> : <Clock className="size-3" />}
               {data.pending} awaiting review{data.reviewing ? " · reviewing now" : triageOnline ? "" : data.cloudActive ? " · cloud fallback (Gemini)" : (owner ? " · dot is offline" : " · ask your AI to sort these")}
@@ -197,7 +275,12 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
         </div>
       </div>
       {notice && <p role="status" className="mt-2 text-sm text-emerald-700">{notice}</p>}
-      {error && <p role="alert" className="mt-2 text-sm text-rose-700">{error}</p>}
+      {error && (
+        <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-sm text-rose-700">
+          <span>{error}</span>
+          {!data && <Button size="sm" onClick={loadInitial} data-testid="inbox-retry"><RefreshCw className="size-3.5" />Try again</Button>}
+        </div>
+      )}
 
       <div className="mt-4 grid grid-cols-1 gap-3 xl:grid-cols-[10rem_minmax(14rem,18rem)_minmax(0,1fr)]">
         {/* Sections */}
@@ -218,7 +301,7 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
         <section aria-label="Messages" className={cx("min-w-0 min-h-[60vh] overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900", selected && "hidden xl:block")}>
           <label className="relative block border-b border-slate-100 p-2 sm:hidden dark:border-slate-800"><Search className="absolute left-4 top-4 size-4 text-slate-400" />
             <input value={query} onChange={(e)=>setQuery(e.target.value)} placeholder="Search mail" className="w-full rounded-lg bg-slate-50 py-2 pl-8 pr-3 text-sm dark:bg-slate-800" /></label>
-          {!data && !error && <p className="p-6 text-sm text-slate-500">Loading emails…</p>}
+          {!data && loadingList && !error && <p className="flex items-center gap-2 p-6 text-sm text-slate-500"><Loader2 className="size-4 animate-spin" />Loading emails…</p>}
           {data && shown.length===0 && <p className="p-8 text-center text-sm text-slate-500" data-testid="inbox-empty">{tab==="action" ? "Nothing needs your action right now." : "Nothing here."}</p>}
           <ul className="max-h-[75vh] divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
             {shown.map((m)=><li key={m.id}>
@@ -251,28 +334,34 @@ export function InboxPage({ initial, slackThread, gmailAccount }: { initial: Job
         {/* Reading pane */}
         <section aria-label="Email" className={cx("min-w-0 min-h-[60vh] overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900", !selected && "hidden xl:block")}>
           {current ? <Reader key={current.id} mail={current} triageOnline={triageOnline} gmailAccount={gmailAccount} jobs={active} busy={busy}
-            onBack={()=>pick(null)} onOpenJob={setOpenJob}
+            onBack={()=>pick(null)} onOpenJob={(id)=>{ void loadJobById(id); }}
             onPatch={(changes,msg)=>perform(current.id,()=>patch(current.id,changes,msg))} onAutoRead={()=>patch(current.id,{needs_review:false}).catch(()=>{})} />
             : <div className="grid h-full min-h-[60vh] place-items-center p-8 text-center text-sm text-slate-500"><span><Mail className="mx-auto mb-2 size-8 text-slate-300" />Select an email to read it here.</span></div>}
         </section>
       </div>
     </div>
-    {job && <Drawer job={job} onClose={()=>setOpenJob(null)} onPatch={patchJob} onPatchReferral={patchReferral} reload={reload} />}
-    {adding && <AddJobModal onClose={()=>setAdding(false)} onAdded={async (id)=>{ setAdding(false); await reload(); setOpenJob(id); }} />}
+    {openJob && <Drawer job={openJob} onClose={()=>setOpenJob(null)} onPatch={patchJob} onPatchReferral={patchReferral} reload={reloadOpenJob} />}
+    {adding && <AddJobModal onClose={()=>setAdding(false)} onAdded={async (id)=>{ setAdding(false); await loadJobById(id); }} />}
   </Shell>;
 }
 
 function Reader({ mail, triageOnline, gmailAccount, jobs, busy, onBack, onOpenJob, onPatch, onAutoRead }: {
-  mail:Mail; triageOnline:boolean; gmailAccount?:string; jobs:JobRow[]; busy:string; onBack:()=>void; onOpenJob:(id:string)=>void;
+  mail:Mail; triageOnline:boolean; gmailAccount?:string; jobs:InboxJobOption[]; busy:string; onBack:()=>void; onOpenJob:(id:string)=>void;
   onPatch:(c:{job_id?:string;needs_review?:boolean;done?:boolean;category?:Category}, msg:string)=>void; onAutoRead:()=>void }) {
   const [full,setFull]=useState<Full|null>(null);
   const [failed,setFailed]=useState(false);
+  const [attempt,setAttempt]=useState(0);
   const [details,setDetails]=useState(false);
   useEffect(() => {
-    let live=true;
-    fetch(`/api/emails/${mail.id}`,{cache:"no-store"}).then((r)=>r.ok ? r.json() : Promise.reject()).then((d)=>{ if (live) setFull(d); }).catch(()=>{ if (live) setFailed(true); });
-    return ()=>{ live=false; };
-  },[mail.id]);
+    const ctrl = new AbortController();
+    setFull(null);
+    setFailed(false);
+    fetchWithRetry(`/api/emails/${mail.id}`,{cache:"no-store", signal: ctrl.signal})
+      .then((r)=>r.ok ? r.json() : Promise.reject())
+      .then((d)=>{ if (!ctrl.signal.aborted) setFull(d); })
+      .catch(()=>{ if (!ctrl.signal.aborted) setFailed(true); });
+    return ()=>{ ctrl.abort(); };
+  },[mail.id, attempt]);
   // Like Gmail: opening an email marks it read.
   useEffect(() => { if (mail.needs_review) onAutoRead(); // eslint-disable-next-line react-hooks/exhaustive-deps
   },[mail.id]);
@@ -318,18 +407,18 @@ function Reader({ mail, triageOnline, gmailAccount, jobs, busy, onBack, onOpenJo
             <span className="font-semibold text-slate-900 dark:text-white" data-testid="reader-from-name">{sender(mail)}</span>
             <span className="break-all text-xs text-slate-500" data-testid="reader-from-addr">&lt;{mail.from_addr}&gt;</span>
           </div>
-          <p className="text-xs text-slate-500 sm:hidden">{fullTime(mail.received_at)}</p>
+          <p className="text-xs text-slate-500 sm:hidden" suppressHydrationWarning>{fullTime(mail.received_at)}</p>
           <button onClick={()=>setDetails(!details)} className="inline-flex items-center gap-0.5 text-xs text-slate-500 hover:text-slate-700" data-testid="reader-details-toggle">
             to {full?.to_addr ? (/vishal/i.test(full.to_addr) ? "me" : full.to_addr.split(",")[0]) : "me"}<ChevronDown className={cx("size-3 transition", details && "rotate-180")} /></button>
           {details && <dl className="mt-1 grid grid-cols-[4rem_1fr] gap-x-2 gap-y-0.5 rounded-lg border border-slate-200 p-2 text-xs dark:border-slate-700" data-testid="reader-details">
             <dt className="text-slate-500">from:</dt><dd className="break-all">{mail.from_name ? `${mail.from_name} <${mail.from_addr}>` : mail.from_addr}</dd>
             <dt className="text-slate-500">to:</dt><dd className="break-all">{full?.to_addr || "—"}</dd>
             {full?.cc_addr && <><dt className="text-slate-500">cc:</dt><dd className="break-all">{full.cc_addr}</dd></>}
-            <dt className="text-slate-500">date:</dt><dd>{fullTime(mail.received_at)}</dd>
+            <dt className="text-slate-500">date:</dt><dd suppressHydrationWarning>{fullTime(mail.received_at)}</dd>
             <dt className="text-slate-500">subject:</dt><dd className="break-words">{mail.subject}</dd>
           </dl>}
         </div>
-        <span className="hidden shrink-0 text-right text-xs text-slate-500 sm:block" data-testid="reader-date">{fullTime(mail.received_at)}</span>
+        <span className="hidden shrink-0 text-right text-xs text-slate-500 sm:block" data-testid="reader-date" suppressHydrationWarning>{fullTime(mail.received_at)}</span>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
@@ -343,7 +432,12 @@ function Reader({ mail, triageOnline, gmailAccount, jobs, busy, onBack, onOpenJo
 
       <div className="mt-4" data-testid="reader-body">
         {!full && !failed && <p className="flex items-center gap-2 text-sm text-slate-500"><Loader2 className="size-4 animate-spin" />Loading email…</p>}
-        {failed && <p className="text-sm text-rose-700">Couldn’t load this email. Try again, or open it in Gmail.</p>}
+        {failed && (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-rose-700">
+            <span>Couldn’t load this email. Try again, or open it in Gmail.</span>
+            <Button size="sm" onClick={() => setAttempt((a) => a + 1)} data-testid="reader-retry"><RefreshCw className="size-3.5" />Try again</Button>
+          </div>
+        )}
         {full && (full.body_html ? <EmailFrame html={full.body_html} />
           : full.body_text ? <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-slate-800 dark:text-slate-200">{full.body_text}</pre>
           : <div className="text-sm text-slate-700 dark:text-slate-300"><p>{full.snippet}</p><p className="mt-2 text-xs text-slate-500">Only a preview was saved for this older email. Press <b>Check Gmail</b> to load the full text.</p></div>)}

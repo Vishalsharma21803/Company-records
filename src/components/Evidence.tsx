@@ -35,7 +35,7 @@ export function EvidenceChips({ job, className }: { job: JobRow; className?: str
   const chip = "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium ring-1 ring-inset whitespace-nowrap";
   return (
     <div className={cx("flex flex-wrap items-center gap-1", className)} data-testid="evidence-chips">
-      {o && <span data-testid="chip-open" className={cx(chip, o.tone)} title={job.open_evidence ?? undefined}><o.icon className="size-3" />{o.label}{job.open_status === "open" && job.open_checked_at ? ` · ${ago(job.open_checked_at)}` : ""}</span>}
+      {o && <span data-testid="chip-open" className={cx(chip, o.tone)} title={job.open_evidence ?? undefined} suppressHydrationWarning><o.icon className="size-3" />{o.label}{job.open_status === "open" && job.open_checked_at ? ` · ${ago(job.open_checked_at)}` : ""}</span>}
       {e && <span data-testid="chip-exp" className={cx(chip, e.tone)} title={job.experience_evidence ?? undefined}><GraduationCap className="size-3" />{e.label}</span>}
       {job.skills_total ? <span data-testid="chip-skills" className={cx(chip, "bg-slate-50 text-slate-700 ring-slate-200")} title="Required skills you have / skills the job names">{job.skills_matched ?? 0}/{job.skills_total} skills</span> : null}
       {job.source && job.source !== job.platform && <span data-testid="chip-source" className={cx(chip, "bg-indigo-50/70 text-indigo-800 ring-indigo-200")}><Radar className="size-3" />{job.source}</span>}
@@ -63,7 +63,7 @@ export function MatchEvidenceCard({ job }: { job: JobRow }) {
       <div className="grid gap-x-4 px-3.5 sm:grid-cols-2">
       {o && (
         <Row icon={o.icon} label="Still open?" tone={o.tone} testid="ev-open">
-          <p className="font-medium">{job.open_status === "open" ? "Yes — checked" : job.open_status === "closed" ? "Closed" : "Not confirmed yet"}{job.open_checked_at ? ` ${ago(job.open_checked_at)}` : ""}</p>
+          <p className="font-medium" suppressHydrationWarning>{job.open_status === "open" ? "Yes — checked" : job.open_status === "closed" ? "Closed" : "Not confirmed yet"}{job.open_checked_at ? ` ${ago(job.open_checked_at)}` : ""}</p>
           {job.open_evidence && <p className="text-xs text-slate-600">{job.open_evidence}</p>}
         </Row>
       )}
