@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { useAlumniLabel, useMe } from "./Me";
 import { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, ArrowUpRight, Copy, ExternalLink, FileDown, Loader2, Mail, Pencil, Plus, Upload, X } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowUpRight, Copy, ExternalLink, FileDown, Loader2, Mail, Pencil, Plus, RefreshCw, Upload, X } from "lucide-react";
+import { fetchWithRetry } from "@/lib/fetch-retry";
 import { STAGES, verifyReasons } from "@/lib/stages";
 import { isTailoredResume } from "@/lib/resume-kind";
 import type { JobRow } from "./useJobs";
@@ -13,6 +14,7 @@ type Detail = {
   jd_text: string | null;
   emails: { id: string; from_addr: string; from_name: string | null; subject: string; snippet: string; received_at: string; kind: string; needs_review: boolean; category: string | null; summary: string | null; due_text: string | null; action_link: string | null; done_at: string | null }[];
   events: { id: string; actor: string; type: string; detail: Record<string, unknown> | null; created_at: string }[];
+  resume_reports?: Record<string, string | null>;
 };
 const TABS = ["Overview", "Resume", "Answers", "Outreach", "Emails", "Job description", "Timeline"] as const;
 const CAT_LABEL: Record<string, string> = { action: "Needs your action", update: "Update", receipt: "Application receipt" };
@@ -41,17 +43,30 @@ export function Drawer({ job, onClose, onPatch, onPatchReferral, reload }: {
 }) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Overview");
   const [detail, setDetail] = useState<Detail | null>(null);
+  const [detailError, setDetailError] = useState(false);
   const [notes, setNotes] = useState(job.notes ?? "");
   const [jd, setJd] = useState("");
   const { owner } = useMe();
   const toast = useToast();
 
-  const loadDetail = async () => {
-    const r = await fetch(`/api/jobs/${job.id}`, { cache: "no-store" });
-    if (r.ok) { const d = await r.json(); setDetail(d); setJd(d.jd_text ?? ""); }
+  const loadDetail = async (signal?: AbortSignal) => {
+    setDetailError(false);
+    try {
+      const r = await fetchWithRetry(`/api/jobs/${job.id}`, { cache: "no-store", signal });
+      if (signal?.aborted) return;
+      if (r.ok) { const d = await r.json(); setDetail(d); setJd(d.jd_text ?? ""); }
+      else setDetailError(true);
+    } catch {
+      if (!signal?.aborted) setDetailError(true);
+    }
   };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { setNotes(job.notes ?? ""); setDetail(null); loadDetail(); }, [job.id]);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setNotes(job.notes ?? ""); setDetail(null); setDetailError(false);
+    void loadDetail(ctrl.signal);
+    return () => ctrl.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job.id]);
   useEffect(() => { const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose(); document.addEventListener("keydown", esc); return () => document.removeEventListener("keydown", esc); }, [onClose]);
 
   const patch = async (data: Record<string, unknown>, msg?: string) => { const ok = await onPatch(job.id, data, msg); if (ok) loadDetail(); return ok; };
@@ -161,13 +176,19 @@ export function Drawer({ job, onClose, onPatch, onPatchReferral, reload }: {
             );
           })()}
 
-          {tab === "Resume" && <ResumeTab job={job} reload={reload} />}
+          {tab === "Resume" && <ResumeTab job={job} reports={detail?.resume_reports} reload={reload} />}
           {tab === "Answers" && <AnswersTab job={job} />}
           {tab === "Outreach" && <OutreachTab job={job} onPatchReferral={onPatchReferral} reload={reload} />}
 
           {tab === "Emails" && (
             <div className="space-y-3">
-              {!detail && <Loader2 className="size-5 animate-spin text-slate-400" />}
+              {!detail && !detailError && <Loader2 className="size-5 animate-spin text-slate-400" />}
+              {detailError && !detail && (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+                  <span>Couldn’t load job emails.</span>
+                  <Button size="sm" onClick={() => void loadDetail()} data-testid="drawer-detail-retry"><RefreshCw className="size-3.5" />Try again</Button>
+                </div>
+              )}
               {detail && !detail.emails.length && <Empty icon={<Mail className="size-5" />}>No emails linked yet. Gmail sync attaches recruiter emails here automatically.</Empty>}
               {detail?.emails.map((m) => {
                 const action = m.category === "action" && !m.done_at;
@@ -232,7 +253,7 @@ function EditText({ label, value, onSave }: { label: string; value: string | nul
   return <Field label={label}><input className={inputCls} value={v} onChange={(e) => setV(e.target.value)} onBlur={() => v !== (value ?? "") && onSave(v.trim())} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} /></Field>;
 }
 
-function ResumeTab({ job, reload }: { job: JobRow; reload: () => Promise<void> }) {
+function ResumeTab({ job, reports, reload }: { job: JobRow; reports?: Record<string, string | null>; reload: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
   async function upload(f: File) {
@@ -245,22 +266,25 @@ function ResumeTab({ job, reload }: { job: JobRow; reload: () => Promise<void> }
   return (
     <div className="space-y-3">
       {!job.resumes.length && <Empty icon={<FileDown className="size-5" />}>{job.stage === "tailoring" ? "dot is preparing a tailored resume for this job." : "No resume attached yet."}</Empty>}
-      {job.resumes.map((r, i) => (
+      {job.resumes.map((r, i) => {
+        const reportText = r.report ?? reports?.[r.id] ?? null;
+        return (
         <div key={r.id} className="rounded-xl border border-slate-200 p-3 flex items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="font-medium truncate">{r.label}{i === 0 && <span className="ml-2 rounded bg-emerald-50 px-1.5 text-xs text-emerald-700">use this</span>}</p>
             <p className="text-xs text-slate-500 truncate">{r.filename} · {fmtDate(r.created_at)}
               {r.tailored_score != null && ` · draft keyword match ${r.base_score ?? "?"}% → ${r.tailored_score}%`}{r.reviewer_decision && ` · reviewer: ${r.reviewer_decision}`}</p>
             {r.change_note && <p className="mt-1 text-xs text-slate-700" data-testid="resume-change">What changed · {r.change_note}</p>}
-            {r.report && <details className="mt-1" data-testid="resume-report"><summary className="cursor-pointer text-xs font-medium text-indigo-700">Why and what changed (full notes)</summary>
-              <div className="mt-1 whitespace-pre-wrap rounded-lg bg-slate-50 p-2 text-xs leading-relaxed text-slate-700">{r.report.replace(/\*\*/g, "").replace(/^# /gm, "")}</div></details>}
+            {reportText && <details className="mt-1" data-testid="resume-report"><summary className="cursor-pointer text-xs font-medium text-indigo-700">Why and what changed (full notes)</summary>
+              <div className="mt-1 whitespace-pre-wrap rounded-lg bg-slate-50 p-2 text-xs leading-relaxed text-slate-700">{reportText.replace(/\*\*/g, "").replace(/^# /gm, "")}</div></details>}
           </div>
           <div className="flex gap-2 shrink-0">
             <a href={`/api/resumes/${r.id}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium ring-1 ring-slate-200 hover:bg-slate-50"><ExternalLink className="size-3.5" />View</a>
             <a href={`/api/resumes/${r.id}?download`} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-700"><FileDown className="size-3.5" />Download</a>
           </div>
         </div>
-      ))}
+        );
+      })}
       <label className="inline-flex items-center gap-2 cursor-pointer rounded-lg px-3 py-2 text-sm font-medium ring-1 ring-slate-200 hover:bg-slate-50">
         {busy ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}Upload a PDF
         <input type="file" accept="application/pdf" className="hidden" data-testid="resume-upload" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />

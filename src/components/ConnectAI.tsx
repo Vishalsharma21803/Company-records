@@ -44,6 +44,6 @@ export function ConnectAI() {
       <li><p className="font-medium">4. Set it up together</p><p className="text-slate-600">Say “set up my job search” and give it your résumé. It asks a few questions, suggests answers, and fills in the rules below.</p></li>
     </ol>
     {tokens && tokens.length > 0 && <ul className="mt-4 divide-y divide-slate-100 rounded-lg border border-slate-200">{tokens.map((t) => <li key={t.id} data-testid="plugin-token-row" className="flex items-center justify-between gap-3 p-3 text-sm">
-      <span><span className="font-medium">{t.name}</span> <span className="text-slate-500">· ends in {t.last4} · {t.last_used_at ? `last used ${new Date(t.last_used_at).toLocaleString()}` : "not used yet"}</span></span><Button size="sm" onClick={() => revoke(t)}>Disconnect</Button></li>)}</ul>}
+      <span><span className="font-medium">{t.name}</span> <span className="text-slate-500">· ends in {t.last4} · {t.last_used_at ? `last used ${new Date(t.last_used_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}` : "not used yet"}</span></span><Button size="sm" onClick={() => revoke(t)}>Disconnect</Button></li>)}</ul>}
   </section>;
 }

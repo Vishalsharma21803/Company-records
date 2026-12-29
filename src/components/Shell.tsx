@@ -4,7 +4,7 @@ import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BarChart3, Briefcase, CircleHelp, Download, Inbox, Loader2, MessageCircle, KanbanSquare, LayoutDashboard, LogOut, PanelLeftClose, PanelLeftOpen, Plus, Settings, Send } from "lucide-react";
 import { STAGES } from "@/lib/stages";
-import { triggerGmailSync, triggerInitialReloadSync } from "@/lib/gmail-sync-client";
+import { triggerInitialReloadSync } from "@/lib/gmail-sync-client";
 import {
   applySidebarDom,
   clampSidebarWidth,
@@ -264,7 +264,6 @@ export function Shell({ children, onAdd, slackThread, fullHeight = false }: { ch
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
               if (!isCurrent) setPendingHref(item.href);
-              if (item.href === "/inbox") triggerGmailSync({ reason: "inbox", force: true });
             }}
             aria-current={isCurrent ? "page" : undefined}
             data-pending={isPending ? "true" : undefined}

@@ -84,7 +84,7 @@ export function ApplyStats({ jobs }: { jobs: JobRow[] }) {
               <div className={cx("w-full rounded-t-md", x.d === s.todayKey ? "bg-indigo-600" : "bg-indigo-400/70", !x.n && "bg-slate-200")}
                 style={{ height: x.n ? `${Math.max(6, (x.n / max) * 84)}px` : "3px" }} />
               <span className={cx("text-[10px] leading-none", x.d === s.todayKey ? "font-semibold text-indigo-700" : "text-slate-400")}>
-                {new Date(x.d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric" })}</span>
+                {new Date(x.d + "T00:00:00Z").toLocaleDateString("en-IN", { day: "numeric", timeZone: "UTC" })}</span>
             </div>)}
           </div>
         </div>

@@ -1,16 +1,21 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { sql } from "@/lib/db";
-import { fitTierFor, getJobDetail, logEvent } from "@/lib/queries";
+import { fitTierFor, getJobDetail, getJobRow, logEvent } from "@/lib/queries";
 import { STAGE_KEYS, ACTIVE_STAGES } from "@/lib/stages";
 import { withUser } from "@/lib/with-user";
 
 export const dynamic = "force-dynamic";
 const uuid = z.string().uuid();
 
-async function get(_: Request, { params }: { params: Promise<{ id: string }> }) {
+async function get(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!uuid.safeParse(id).success) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  const includeFull = new URL(req.url).searchParams.get("full") === "1";
+  if (includeFull) {
+    const [d, job] = await Promise.all([getJobDetail(id), getJobRow(id)]);
+    return d && job ? NextResponse.json({ ...d, job }) : NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
   const d = await getJobDetail(id);
   return d ? NextResponse.json(d) : NextResponse.json({ error: "Not found" }, { status: 404 });
 }

@@ -215,7 +215,7 @@ export function SettingsPage({ slackThread, owner, username }: { slackThread?: s
         <ul className="mt-3 divide-y divide-slate-100 rounded-lg border border-slate-200" data-testid="token-list">
           {d.tokens.length === 0 && <li className="p-3 text-sm text-slate-500">Not connected yet.</li>}
           {d.tokens.map((t) => <li key={t.id} data-testid="token-row" className="flex items-center justify-between gap-3 p-3 text-sm">
-            <span><span className="font-medium">{t.name}</span> <span className="text-slate-500">· ends in {t.last4}{t.created_at ? ` · added ${new Date(t.created_at).toLocaleDateString()}` : ""}</span></span>
+            <span><span className="font-medium">{t.name}</span> <span className="text-slate-500">· ends in {t.last4}{t.created_at ? ` · added ${new Date(t.created_at).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}` : ""}</span></span>
             <Button size="sm" data-testid="token-revoke" onClick={() => revokeToken(t.id, t.name)}>Revoke</Button></li>)}
         </ul>
         {token && <div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm"><p className="font-medium text-amber-900">Copy it now: it won’t be shown again.</p>

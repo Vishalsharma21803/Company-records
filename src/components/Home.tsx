@@ -119,7 +119,7 @@ export function Home({ initial, unmatched, slackThread }: { initial: JobRow[]; u
       <div className="flex flex-wrap items-end justify-between gap-2 mb-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Today</h1>
-          <p className="text-sm text-slate-500">{new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })} · {live.length} jobs tracked</p>
+          <p className="text-sm text-slate-500" suppressHydrationWarning>{new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Kolkata" })} · {live.length} jobs tracked</p>
         </div>
       </div>
 

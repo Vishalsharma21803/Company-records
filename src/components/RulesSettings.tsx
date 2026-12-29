@@ -121,7 +121,7 @@ export function RulesSettings() {
       {changed.length > 0 && <Button variant="ghost" onClick={() => { setR(d.rules); setErr(""); }}>Discard</Button>}{changed.length > 0 && <span className="text-xs text-slate-500">Not saved: {changed.map((k) => LABEL[k].split(" (")[0].toLowerCase()).join(", ")}</span>}</div>
     {d.history.length > 0 && <details className="mt-5 text-sm" data-testid="rules-history"><summary className="flex cursor-pointer items-center gap-2 font-medium text-slate-700"><History className="size-4" />Recent changes</summary>
       <ul className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200">{d.history.map((c) => <li key={c.id} className="flex items-start justify-between gap-3 p-3">
-        <div className="min-w-0"><p className="text-xs text-slate-500">{new Date(c.created_at).toLocaleString()} · {c.actor === "you" ? "You" : "Your AI"}{c.reason ? ` · ${c.reason}` : ""}</p>
+        <div className="min-w-0"><p className="text-xs text-slate-500">{new Date(c.created_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} · {c.actor === "you" ? "You" : "Your AI"}{c.reason ? ` · ${c.reason}` : ""}</p>
           {Object.keys(c.after).map((k) => <p key={k} className="break-words">{LABEL[k as keyof SearchRules]?.split(" (")[0]}: <span className="text-slate-500 line-through">{ruleText(k, c.before[k as keyof SearchRules])}</span> → {ruleText(k, c.after[k as keyof SearchRules])}</p>)}</div>
         <Button size="sm" data-testid="rules-undo" disabled={busy} onClick={() => send("POST", { undo: c.id }, "Change undone")}>Undo</Button></li>)}</ul></details>}
   </section>;
