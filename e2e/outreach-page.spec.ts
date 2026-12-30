@@ -278,6 +278,19 @@ test("P8 queue groups one person across jobs, ranks referrals above HR, allows u
   expect(q2.find((i) => i.primary.name === "Amy")!.state).toBe("followup");
   expect(q2.find((i) => i.primary.name === "Raj")!.state).toBe("to_send");
   expect(q2.find((i) => i.primary.name === "Sam")!.state).toBe("to_send");
+
+  // Emailed referrals must stay in LinkedIn 'new' (To connect) instead of falsely entering 'asked' (Waiting for reply).
+  const { buildLinkedInQueue } = await import("../src/lib/outreach");
+  const liRows = [
+    { ...base, id: "e1", job_id: "j1", job_title: "FE", name: "Emailed Ref", email: "emailed@acme.example", email_status: "verified", linkedin_url: "https://www.linkedin.com/in/emailed-ref", status: "sent", sent_at: "2026-12-30T08:00:00Z", first_email_at: "2026-12-30T08:00:00Z", created_at: "1" },
+    { ...base, id: "e2", job_id: "j1", job_title: "FE", name: "Legacy LI Ref", email: null, linkedin_url: "https://www.linkedin.com/in/legacy-li-ref", status: "sent", sent_at: "2026-12-20T08:00:00Z", first_email_at: null, created_at: "2" },
+    { ...base, id: "e3", job_id: "j1", job_title: "FE", name: "Saved Asked Ref", email: "both@acme.example", email_status: "verified", linkedin_url: "https://www.linkedin.com/in/saved-asked-ref", status: "sent", sent_at: "2026-12-28T08:00:00Z", first_email_at: "2026-12-26T08:00:00Z", created_at: "3" },
+  ];
+  const savedProgress = new Map([["saved-asked-ref", { step: "asked" as const, changed_at: "2026-12-28T09:00:00Z", connected_at: "2026-12-28T09:00:00Z", followup_at: "2027-01-04" }]]);
+  const liQueue = buildLinkedInQueue(liRows as never, savedProgress, "2026-12-30");
+  expect(liQueue.find((i) => i.primary.name === "Emailed Ref")!.progress.step).toBe("new");
+  expect(liQueue.find((i) => i.primary.name === "Legacy LI Ref")!.progress.step).toBe("asked");
+  expect(liQueue.find((i) => i.primary.name === "Saved Asked Ref")!.progress.step).toBe("asked");
 });
 
 test("P9 a job without a PDF uses the approved original and refuses to send when it is unavailable", async ({ page }) => {

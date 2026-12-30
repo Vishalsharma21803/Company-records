@@ -162,8 +162,9 @@ export type LinkedInItem = QueueItem & { progress: LinkedInProgress };
 const LINKEDIN_PREFIX = "outreach_linkedin:";
 
 function priorLinkedIn(row: QueueRow): LinkedInProgress {
-  // Older referral and LinkedIn-only records already have a known message status.
-  const legacy = row.kind === "referral" || !row.email;
+  // Older referral and LinkedIn-only records already have a known LinkedIn status,
+  // unless that status came from sending an outreach email (which must stay on the Email tab).
+  const legacy = !row.first_email_at && (row.kind === "referral" || !row.email);
   const status = legacy ? row.status : "to_contact";
   const step = status === "sent" ? "asked" : status === "replied" || status === "referred" || status === "no_reply" ? status : "new";
   return { step, changed_at: row.sent_at ?? row.created_at, followup_at: legacy ? row.followup_at ?? undefined : undefined };
